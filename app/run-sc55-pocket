@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+APP_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$APP_DIR"
+export SC55_ROMDIR="${SC55_ROMDIR:-/usr/share/APPLaunch/share/sc55-rom}"
+export HOME="${HOME:-/home/pi}"
+if [ -x "$APP_DIR/sc55-pocket" ]; then
+    exec "$APP_DIR/sc55-pocket" "$@"
+fi
+exec "$APP_DIR/sc55-pocket-static" "$@"

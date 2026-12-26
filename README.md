@@ -1,0 +1,341 @@
+# 🎹 SC-55 POCKET · v3.4.6
+
+### A real Roland SC-55 Sound Canvas, living inside a CardputerZero.
+
+<p align="center">
+  <img src="docs/cover.png" alt="SC-55 Pocket cover" width="820">
+</p>
+
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-3.4.6-ff9e20?style=flat-square">
+  <img alt="platform" src="https://img.shields.io/badge/platform-CardputerZero-1f2328?style=flat-square">
+  <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-blue?style=flat-square">
+  <img alt="engine" src="https://img.shields.io/badge/engine-Nuked--SC55_native-9b5de5?style=flat-square">
+  <img alt="audio" src="https://img.shields.io/badge/audio-32000_Hz_%C2%B7_24bit_%C2%B7_0_xrun-2ea043?style=flat-square">
+  <img alt="license" src="https://img.shields.io/badge/license-GPLv2%2B-red?style=flat-square">
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="#-中文说明">中文</a> ·
+  <a href="https://github.com/sipjjeo/sc55-pocket/releases/latest">Download .deb</a>
+</p>
+
+---
+
+## 🧠 What this actually is
+
+Not a soundfont player. Not a "SC-55 style" skin. This is **the real GS/GM synthesis engine**
+— [masanaohayashi/Nuked-SC55](https://github.com/masanaohayashi/Nuked-SC55)'s native engine
+branch, header-only C++ — cross-compiled to **aarch64** and wired to a 320×170 framebuffer,
+a 30-key keyboard, a 24-bit codec and a real MIDI sequencer.
+
+The pitch: **the SC-55 panel and its LCD are reproduced pixel-for-pixel**, while the audio path is
+**byte-exact at 32000 Hz with zero resampling**. A 352 MB handheld plays DOS-era game soundtracks
+through the same sample ROMs and the same resonant filter model as the 1991 rack unit.
+
+| | Old v2 (H8 emulation) | **v3.4.6 (native engine)** |
+|---|---|---|
+| Core | `nukeykt/Nuked-SC55`: 68k MCU + PCM cycle-accurate emulation | Header-only **`sc55::NativeSynth`** from the fork (upstream dropped the H8 emulation) |
+| Sample rate | 66207 Hz → downsample to 44100/48000 | **Fixed 32000 Hz**, straight out, no resampler in the path |
+| Audio model | Kernel thread produces frames into a ring buffer | Engine renders **on pull**; `port/core_api.cpp` re-adds a 16 k-frame ring so the old semantics still hold |
+| Panel LCD | Emulated MCU writes RAM → grab 741×268 BGRA | Engine hands out a `LcdFrame` (text fields + 16 level meters) → `port/lcd_raster.cpp` redraws it with the **real HD44780 A00 glyphs** |
+| Performance | One core basically saturated | **772 k frames/s idle (≈24× realtime)**, ~50 % of one core while playing, RSS 22 MB |
+| ROM | Any SC-55 family romset | **v1.21 (SC-55 mk1) only**, verified by content hash |
+
+---
+
+## ⚡ The "black tech", explained
+
+**1 · The whole 741×268 LCD is scaled, not re-laid-out.**
+The obvious way to put a 741×268 dot-matrix LCD on a 320×170 screen is to redraw a "similar looking"
+text page. That is a lie: the glyph pitch, the 1 px inter-dot seam, the meter cell grid, the label
+positions all drift. Here the engine's raw dot-matrix canvas is rendered first at **native 741×268**,
+then **box-filtered as one whole image** into a 320×115 band centred on the panel. Every dot, every
+seam and every meter segment lands where the original hardware puts it. The dot pitch survives the
+0.43× horizontal squeeze — that is why the LCD still reads as *hard-edged dots* instead of grey mush.
+
+**2 · Dot-matrix is ternary, not antialiased.**
+Each destination pixel is decided by a 3×3 majority vote over its source block and quantised into
+**lit / unlit-dot / paper**. Characters keep 5×8 strokes, the seam between dots stays visible, and
+level meters stay square. Antialiasing this would have destroyed exactly the thing people recognise.
+
+**3 · The audio clock is the engine's clock.**
+The SC-55's native rate is 32000 Hz. Most ports resample 32000 → 44100/48000 "because the codec likes
+it". This one asks ALSA for 32000 Hz / S24_3LE first and only negotiates downwards
+(`S32_LE → S24_3LE → S16_LE`, `32000 → 48000 → 44100`, `hw:` → `plughw:` → `default` → `pulse`).
+Measured on device: `dev=pulse rate=32000 bits=24`, DAC page frame counter climbing, **xruns 0**.
+
+**4 · Push vs pull — the ring buffer is on our side of the fence.**
+The upstream native engine renders when asked. A real DAC wants a thread that blocks. `port/core_api.cpp`
+sits between them with a 16 k-frame ring, a lock-free MIDI FIFO and an atomic state snapshot, so the
+player can poke CC/RPN from the UI thread without ever taking a lock on the audio path.
+
+**5 · No SDL, no ALSA headers, no GUI toolkit.**
+The device build is plain **fbdev + tty**, ALSA loaded with `dlopen("libasound.so.2")`, so the only
+runtime dependency is `libc6` + `libasound2`. `zig c++ -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53`
+produces a **1.8 MB stripped static-ish binary**; the whole `.deb` is 916 KB, installed size 2.0 MB.
+
+**6 · The panel is not a picture of a panel.**
+Silk-screen labels, the knob with its 12 amber detents, PHONES / MIDI IN / MIDI OUT jacks, the
+PART / LEVEL / PAN / REVERB / CHORUS / KEY / MUTE key column, ALL + MUTE lamps, L/R meters — all drawn
+per frame, and the knob genuinely sends `CC7`. `GS RESET` is the real
+`F0 41 10 42 12 40 00 7F 00 41 F7` + `GM ON` into the engine's MIDI FIFO.
+
+**7 · Song titles come from the SMF, in the right encoding.**
+Playlist entries show the **meta 0x03 name inside the .mid**, not the filename — Shift-JIS and GBK
+converted to UTF-8, with a bundled glyph set covering kana + GB2312 level-1 + JIS level-1 (~5 000
+glyphs) so Japanese and Chinese titles actually render on a 320 px wide screen.
+
+**8 · It defends its own backlight.**
+CardputerZero's launcher has an idle screensaver that writes `0` into
+`/sys/class/backlight/backlight/brightness`; `cz-battery-saver` then parks launcher audio after 5 s of
+darkness. The visible symptom was *"the screen goes black by itself while it keeps playing"*. The player
+now polls brightness once a second and writes the remembered value back (the node is `root:video
+rw-rw-r--` and the desktop user is in `video`, so no privilege escalation is needed), plus `fn+U` /
+`fn+I` for manual 15–100 %.
+
+**9 · The LCD window can no longer go blank.**
+3.4.5: the ink-calibration heuristic (6 px grid sampling) could return "no ink" on a frame that happened
+to be all paper — the main panel's LCD window then rendered as an empty block while the full-screen page
+(which uses another path) was fine. The amber theme now bypasses calibration entirely, other themes fall
+back to source colours, an unpopulated buffer draws a "standby glass", and the panel LCD window is
+**always** the real machine panel.
+
+---
+
+## 🖼 Gallery
+
+**PANEL — the front panel.** Amber dot-matrix LCD driven by the engine, live L/R meters, `GS OUT`
+lamp, transport inside the window, parameter keys on the right. `32000/24b` in the status bar is the
+actual ALSA negotiation.
+
+<img src="docs/screenshots/01-panel.png" alt="Panel view" width="800">
+
+**LCD (full screen, `F`).** The same 741×268 dot-matrix canvas scaled 1:1 as a whole, top and bottom
+bars carrying title / timecode / key hints. Note the channel numbers 1–16 under the meter grid — at
+0.43× they are 5–8 px wide, the honest cost of the pixel density.
+
+<img src="docs/screenshots/02-lcd.png" alt="LCD full screen" width="800">
+
+**PLAY — 358 tracks, real titles.** Sequential or shuffle, auto-advance, favourites as a `favorites/`
+symlink folder, speed 50–200 %, transpose, loop, per-channel mute grid.
+
+<img src="docs/screenshots/03-play.png" alt="Play view" width="800">
+
+**EQ — 10 band graphic.** ±12 dB, live curve, presets, bypass, preamp with a −1 dB limiter. Runs on the
+same audio thread as the engine, no extra latency stage.
+
+<img src="docs/screenshots/04-eq.png" alt="EQ view" width="800">
+
+Plus **DAC** (rate / depth / dither / limiter / DC / de-emphasis / width / oversampling + signal chain)
+and **DIAG** (engine throughput, buffer occupancy, xrun counter, FPS) — press `TAB`.
+
+---
+
+## 📦 Install
+
+```bash
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.6_arm64.deb
+scp sc55-pocket_3.4.6_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.6_arm64.deb'
+```
+
+`SC55 Pocket` then shows up in APPLaunch. Entry:
+`/usr/share/APPLaunch/applications/sc55-pocket.desktop`, binary `…/bin/sc55-pocket`.
+
+> APPLaunch on the stock image is a **user-space process**
+> (`/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch`), not a systemd unit, so the postinst line
+> `systemctl restart APPLaunch.service` prints `Unit not found` — harmless. A new binary takes effect on
+> next launch, no launcher restart needed.
+
+### 🔑 ROM (copyright — bring your own)
+
+```
+/usr/share/APPLaunch/share/sc55-rom/
+├── sc55_rom1.bin
+├── sc55_rom2.bin
+├── sc55_waverom1.bin
+├── sc55_waverom2.bin
+└── sc55_waverom3.bin
+```
+
+The native engine accepts the **SC-55 v1.21 set only** (`sc55::LoadRomSet` hashes the content); mkII /
+CM-300 sets are rejected. Without ROMs the app still starts and browses, status bar shows a red `NO-ROM`.
+The decoded ROM cache (`sc55-native.sdata`) lives in `/tmp/sc55-native-cache` (`SC55_CACHE_DIR` to move it)
+and makes the next launch instant.
+
+### 🎵 Music
+
+Drop `.mid` files into `~/sc55-midi`, `~/Music`, `/usr/share/APPLaunch/share/midi` or `midi/` next to the
+binary. A demo `demo-gs.mid` ships in the package. `SC55_AUTOPLAY=1` starts playback immediately.
+
+---
+
+## ⌨️ Keys
+
+| Key | Action |
+|---|---|
+| `TAB` | PANEL / PLAY / EQ / DAC / DIAG |
+| `↑ ↓ ← →` | Move cursor; on PANEL left/right edit the parameter and send MIDI live |
+| `Enter` | Load track / toggle |
+| `Space` | PANEL: GS Reset · PLAY: play/pause |
+| `M` / `L` | PLAY: loop mode |
+| `P` | EQ: next preset · PLAY: sequential / shuffle |
+| `X` | PLAY: auto-advance on/off |
+| `V` | PLAY: favourites only |
+| `B` / `fn+B` | Add / remove current track from favourites |
+| `R` | Rescan MIDI folder |
+| `+/−` | Volume (or fine-tune current item) |
+| `fn+U` / `fn+I` | Backlight +10 / −10 % (15–100, persisted) |
+| `fn+Q` / `fn+W` / `fn+E` | Play-pause / previous / next |
+| `fn+A` | Mute |
+| `fn+S` / `fn+D` | Volume down / up |
+| `fn+K` / `fn+N` | HOME / END |
+| `fn+L` / `fn+M` | PAGE UP / PAGE DOWN |
+| `Esc` | Short: back to PANEL · **long (0.8 s): quit** |
+
+---
+
+## 🔧 Build from source
+
+```bash
+# host build (x86_64) — for the UI and preview frames
+make -j4
+./build/host/sc55-pocket --rom roms --no-audio --shot panel /tmp/panel.ppm
+
+# aarch64 cross build (zig — no arm64 toolchain, no SDL/ALSA headers needed)
+make TARGET=zig -j4                        # -> build/arm64/sc55-pocket (~1.8 MB stripped)
+VER=3.4.6 bash scripts/package-deb.sh      # -> dist/sc55-pocket_3.4.6_arm64.deb
+
+# self-test / sweep
+./build/host/sc55-pocket --rom roms --no-audio --accept
+SC55_SWEEP_GREP=demo ./build/host/sc55-pocket --rom roms --no-audio --sweep
+```
+
+Debug switches that are actually useful: `SC55_THEME=0..6`, `SC55_LCDMODE=0..3`, `SC55_LCDDUMP=x.ppm`,
+`SC55_NOINK=1` (pretend ink calibration failed — used to reproduce the 3.4.5 blank-LCD bug),
+`SC55_RATE=…`, `--view panel|lcd|play|eq|dac|diag`.
+
+---
+
+## 🧱 Layout
+
+```
+vendor/gs55/         forked src/backend/*.h|*.cpp + sha/  (native engine, untouched)
+port/GS55Engine.*    upstream Plugins/Source audio/state/LCD wrapper, JUCE removed
+port/Native*.h       lock-free FIFO, synth-state snapshot, meter ballistics
+port/lcd_raster.*    LcdFrame -> 741x268 BGRA dot matrix (layout constants copied from GS55Lcd.h)
+port/hd44780_font.h  HD44780 A00 5x8 glyph ROM
+port/core_api.cpp    C ABI: boot / read / avail / midi / lcd / stats + 16 k-frame ring
+src/                 panel UI, SMF player, EQ, ALSA output, entry point
+scripts/             packaging, cover generation, demo MIDI
+```
+
+---
+
+## ✅ Verified on device
+
+| Item | Result |
+|---|---|
+| Install | `dpkg -l` → `ii sc55-pocket 3.4.6 arm64` |
+| Engine boot | romset `AUTO` → v1.21 recognised, cache generated, instant next launch |
+| Throughput | `--bench` 772 k frames/s (≈24× realtime), idle CPU < 5 % |
+| Playback | ~50 % of one core, RSS 22 MB, ALSA `pulse` 32000 Hz / 24 bit, **0 xruns** |
+| Audio check | `--sweep` (2 s window) demo: `peak=2286 frames=64000` → not silent |
+| LCD | matches the physical SC-55 panel: PART / INSTRUMENT / LEVEL / PAN / REVERB / CHORUS / K SHIFT / MIDI CH + 1–16 meters |
+| Host accept | `--accept` all PASS except A03 (host has no ES8389 codec) |
+
+---
+
+## 📝 Changelog
+
+- **3.4.6** — LCD page footer follows the UI language (no more mixed Chinese in English mode).
+- **3.4.5** — panel LCD window can never blank out (calibration no longer gates rendering), standby glass,
+  panel window pinned to the real machine panel, `SC55_NOINK` debug switch.
+- **3.4.4** — backlight guard (no more "screen goes black while music continues"), `fn+U/fn+I` brightness.
+- **3.4.3** — 1:1 dot-matrix LCD: whole-frame box filter, ternary quantisation, amber default theme.
+- **3.4.0** — panel rework: LCD window inside the front panel, button hints, theme name on the key.
+- **3.3.x** — sequential playback by default, shuffle, favourites, SMF titles, `fn`-combined keys.
+
+---
+
+## ⚠️ Known limits
+
+- ROMs are not shipped (copyright).
+- The 1–16 channel numbers under the meter grid are 5–8 px wide at this scale; two digits touch. Physics, not blur.
+- Engine levels are conservative by design (single note ≈ 0.037 FS, chord ≈ 0.09 FS ≈ −20 dBFS). Use the DAC preamp or `CC7`.
+- 3-char text fields (PART etc.) keep upstream's `%3d` right alignment, so part 1 shows `1`, not the hardware's `01`.
+
+## 📜 License & credits
+
+- `vendor/gs55` — [masanaohayashi/Nuked-SC55](https://github.com/masanaohayashi/Nuked-SC55) fork, **GPLv2+**.
+- HD44780 A00 glyph data — from R2JUCE's `R2Hd44780A00Font.h`.
+- Everything else in this repo — **GPLv2+**.
+- SC-55, Sound Canvas and GS are trademarks of Roland Corporation. This project is unaffiliated.
+
+---
+
+# 🀄 中文说明
+
+把 **1991 年的 Roland SC-55 Sound Canvas** 塞进 M5Stack CardputerZero：真机 GS/GM 音源引擎
+（[masanaohayashi/Nuked-SC55](https://github.com/masanaohayashi/Nuked-SC55) 的 native engine 分支）
+交叉编译到 aarch64，接 320×170 帧缓冲、30 键键盘、24-bit 解码器，加一套 SMF 播放器。
+
+<p align="center">
+  <img src="docs/cover.png" alt="封面" width="800">
+</p>
+
+## 它到底做了什么
+
+- **面板是画出来的真机面板**：丝印、带 12 个琥珀档位的音量旋钮、PHONES / MIDI IN / MIDI OUT、
+  PART / LEVEL / PAN / REVERB / CHORUS / KEY / MUTE 八组键、ALL / MUTE 灯、L/R 电平表；
+  旋钮真的发 `CC7`，`GS RESET` 是标准的 `F0 41 10 42 12 40 00 7F 00 41 F7` + `GM ON`。
+- **液晶整幅等比缩，不重排**：引擎先画 741×268 原生点阵，再整幅 box-filter 到 320×115 居中一条。
+  点距、点缝、电平格、丝印标签全部落在真机的位置上——不是"看起来像"的文字页。
+- **点阵做三值化，不做抗锯齿**：每个目标像素对 3×3 源块做多数表决，量化成"点亮 / 未点亮格 / 底色"，
+  笔画与点缝保持硬边。
+- **采样率不将就**：固定 32000 Hz，`S32_LE → S24_3LE → S16_LE`、`32000 → 48000 → 44100`、
+  `hw: → plughw: → default → pulse` 逐级回退，实机落在 `pulse / 32000 / 24bit`，**欠载 0**。
+- **拉取式渲染 + 16k 环形缓冲**：引擎被拉才出帧，音频线程阻塞等数据，UI 线程通过无锁 FIFO 发 MIDI。
+- **一个 .deb 916 KB**：无 SDL、无 ALSA 头文件（`dlopen`）、zig 交叉编译，依赖只有 `libc6 + libasound2`。
+- **曲名取自 SMF 内部 meta 0x03**，Shift-JIS / GBK 自动转 UTF-8，内置约 5 千字字形。
+- **自己看住背光**：桌面空闲屏保会把 `brightness` 写 0（于是"用着用着黑屏、声音还在"），
+  播放器每秒巡检并写回记忆值，`fn+U` / `fn+I` 手动调 15–100 %。
+
+## 四个页面
+
+| 图 | 页面 | 说明 |
+|---|---|---|
+| 1 | **PANEL** | 引擎驱动的琥珀点阵液晶、实时 L/R 电平、`GS OUT` 灯、窗内走带与曲名；右侧八组参数键 |
+| 2 | **LCD**（`F` 全屏） | 同一块 741×268 点阵整幅 1:1 缩放，上下两条机身信息带；底部 1–16 通道号受像素密度限制会挤在一起 |
+| 3 | **PLAY** | 358 首列表（真实曲名）、顺序 / 乱序、续播、收藏夹、速度 50–200 %、移调、循环、16 通道静音 |
+| 4 | **EQ** | 10 段图形 EQ ±12 dB、实时曲线、6 组预设、直通、前级 + −1 dB 限幅 |
+
+另外还有 **DAC**（采样率 / 位深 / 抖动 / 限幅 / DC / 去加重 / 宽度 / 过采样 + 信号链）与
+**DIAG**（引擎吞吐、缓冲占用、xrun、FPS），`TAB` 切换。
+
+## 装到机器上
+
+```bash
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.6_arm64.deb
+scp sc55-pocket_3.4.6_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.6_arm64.deb'
+```
+
+装完 APPLaunch 里出现 **SC55 Pocket**。ROM（版权，需自备 v1.21 套件）放进
+`/usr/share/APPLaunch/share/sc55-rom/`；`.mid` 放进 `~/sc55-midi/` 即可在 PLAY 页播放。
+
+## 版本要点
+
+- **3.4.6** 液晶全屏页底部提示跟随界面语言（英文界面不再混中文）
+- **3.4.5** 主面板液晶窗永不空白（标定不再当闸门）、待机玻璃、面板窗恒为真机面板
+- **3.4.4** 背光守护（修"自动黑屏但还在放"）、`fn+U` / `fn+I` 调亮度
+- **3.4.3** 1:1 点阵液晶：整幅面积平均 + 三值化，默认琥珀配色
+- **3.3.x** 默认顺序播放、乱序、收藏夹、SMF 曲名、fn 组合键对齐官方布局
+
+完整按键表、构建方式与已知限制见上文英文部分（同一份 README）。
+
+## 许可
+
+`vendor/gs55` 与上游同 **GPLv2+**；本项目其余代码 **GPLv2+**。SC-55 / Sound Canvas / GS 为
+Roland Corporation 商标，本项目与其无隶属关系。

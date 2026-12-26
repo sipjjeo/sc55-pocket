@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=SC55 Pocket
+Comment=Roland SC-55 Sound Canvas emulator with GS MIDI player, 10-band EQ and DAC chain
+Exec=bin/run-sc55-pocket
+Terminal=false
+Icon=share/images/sc55-pocket.png
+Type=Application
+Categories=Audio;Music;Emulator;

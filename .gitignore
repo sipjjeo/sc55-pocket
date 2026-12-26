@@ -1,0 +1,16 @@
+# build outputs
+build/
+dist/
+*.o
+*.d
+__pycache__/
+
+# copyrighted SC-55 ROMs — never commit
+roms/
+
+# intermediate preview renders
+preview/
+*.ppm
+
+# raw AI art masters (regenerate with scripts/make_cover.py)
+artwork/*-raw.png
