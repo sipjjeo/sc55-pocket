@@ -22,6 +22,17 @@
 
 ---
 
+## 🎬 Watch it run
+
+Recorded on the real CardputerZero (no emulator, no desktop capture):
+**[SC55-CZ.mp4 →](https://github.com/sipjjeo/sc55-pocket/blob/main/docs/demo/SC55-CZ.mp4)** —
+cold start from APPLaunch, PANEL with the engine-driven amber LCD and live meters, MIDI playback with
+real song titles, `F` full-screen dot-matrix, then PLAY / EQ / DAC.
+
+[<img src="docs/screenshots/01-panel.png" width="360" alt="play the demo video">](https://github.com/sipjjeo/sc55-pocket/blob/main/docs/demo/SC55-CZ.mp4)
+
+---
+
 ## 🧠 What this actually is
 
 Not a soundfont player. Not a "SC-55 style" skin. This is **the real GS/GM synthesis engine**

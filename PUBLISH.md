@@ -56,7 +56,21 @@ python3 ~/.doubao/agent_mode/workspace/.user_skills/cardputer-zero-app/scripts/p
 - 播放：ALSA `32000 Hz / 24 bit`，DAC 页帧数递增，欠载 0
 - 4 张 Store 截图均取自实机 `/dev/fb0` 帧缓冲（英文界面 `lang=1`），非主机渲染
 
+## 已发布 / 提交记录
+
+| 项目 | 链接 / 结果 |
+|---|---|
+| GitHub 仓库 | https://github.com/sipjjeo/sc55-pocket |
+| Release v3.4.6 | https://github.com/sipjjeo/sc55-pocket/releases/tag/v3.4.6 （deb 938,460 B；附 `SC55-CZ.mp4` 实机演示 12.3 MB） |
+| 实机演示视频 | `docs/demo/SC55-CZ.mp4`（仓库内可在线播放） |
+| Store 提交 | PR https://github.com/CardputerZero/packages/pull/1984 （head `sipjjeo:publish/sc55-pocket-3.4.6-1798299058`） |
+| CI 校验 | `validate` → **success**（Package Validation Passed） |
+| 人工审核 | 首次上架需维护者合并；实机视频已作为 PR 评论发布 |
+
+说明：`czdev publish` 的 PR 创建步骤因细粒度 PAT 无权在 `CardputerZero/packages` 建 PR 而失败，
+分支与元数据已由 czdev 推送，PR 改用 GitHub 连接器创建，内容与 czdev 生成的一致。
+
 ## 待办 / 后续
 
 - [ ] ROM 版权：不随包分发，`share/sc55-rom/README.txt` 已说明
-- [ ] Application Store 提交结果（PR / Actions 链接）回填本节
+- [ ] 维护者合并后确认 APT 索引更新、设备端 `apt install sc55-pocket` 可见
