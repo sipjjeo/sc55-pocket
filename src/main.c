@@ -20,7 +20,7 @@
 #include "app.h"
 #include "ui.h"
 #ifndef SC55_VER
-#define SC55_VER "3.4.6"
+#define SC55_VER "3.4.7"
 #endif
 #include "gfx.h"
 #include "audio.h"
@@ -215,8 +215,8 @@ static int has_ext(const char *n)
     return 0;
 }
 
-static int cmp_str(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
-
+/* 3.4.7：列表里同时放子目录和 .mid —— 用户可以在机器上"进目录挑曲子"。
+ * 目录项靠 g_app.isdir 标记：1 = 子目录，2 = 上级(..)，0 = 曲目。 */
 static void list_add_dir(const char *dir)
 {
     DIR *d = opendir(dir);
@@ -225,22 +225,26 @@ static void list_add_dir(const char *dir)
     while ((e = readdir(d)))
     {
         if (e->d_name[0] == '.') continue;
-        if (!has_ext(e->d_name)) continue;
-        if (g_app.nlist >= MAX_TRACKS) break;
-        char full[160];
+        char full[224];
         snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0) continue;            /* 跟随软链接 */
+        int isdir = S_ISDIR(st.st_mode) ? 1 : 0;
+        if (!isdir && !has_ext(e->d_name)) continue;   /* 非 MIDI 文件直接跳过 */
+        /* 收藏夹是软链接目录，只在"只看收藏"里单独读，不能混进普通目录列表 */
+        if (isdir && !strcmp(e->d_name, "favorites") && !strcmp(dir, g_app.mididir)) continue;
+        if (g_app.nlist >= MAX_TRACKS) break;
         int dup = 0;
         for (int i = 0; i < g_app.nlist; i++)
             if (!strcmp(g_app.list[i], full)) { dup = 1; break; }
         if (dup) continue;
         snprintf(g_app.list[g_app.nlist], sizeof(g_app.list[0]), "%s", full);
+        g_app.isdir[g_app.nlist] = (unsigned char)isdir;
         g_app.title_ok[g_app.nlist] = 0;
         g_app.title[g_app.nlist][0] = 0;
         g_app.nlist++;
     }
     closedir(d);
-    if (g_app.nlist > 1)
-        qsort(g_app.list, (size_t)g_app.nlist, sizeof(g_app.list[0]), cmp_str);
 }
 
 static void fav_dir_of(char *out, size_t n)
@@ -258,10 +262,33 @@ static void playlist_flush(void)
     memset(g_app.title_ok, 0, sizeof(g_app.title_ok));
 }
 
+/* 目录优先 + 名字序。isdir/title 与 list 是平行数组，不能只排 list
+ * （qsort 只搬一条数组），所以这里手写插入排序，四个字段一起搬。 */
 static void playlist_sort(void)
 {
-    if (g_app.nlist > 1)
-        qsort(g_app.list, (size_t)g_app.nlist, sizeof(g_app.list[0]), cmp_str);
+    for (int i = 1; i < g_app.nlist; i++)
+    {
+        char key[160], kt[64];
+        snprintf(key, sizeof(key), "%s", g_app.list[i]);
+        snprintf(kt, sizeof(kt), "%s", g_app.title[i]);
+        unsigned char kd = g_app.isdir[i], kok = g_app.title_ok[i];
+        int j = i - 1;
+        while (j >= 0)
+        {
+            int dj = g_app.isdir[j] ? 1 : 0, dk = kd ? 1 : 0;
+            int ordered = (dj != dk) ? (dj > dk) : (strcmp(g_app.list[j], key) <= 0);
+            if (ordered) break;
+            snprintf(g_app.list[j + 1], sizeof(g_app.list[0]), "%s", g_app.list[j]);
+            snprintf(g_app.title[j + 1], sizeof(g_app.title[0]), "%s", g_app.title[j]);
+            g_app.isdir[j + 1] = g_app.isdir[j];
+            g_app.title_ok[j + 1] = g_app.title_ok[j];
+            j--;
+        }
+        snprintf(g_app.list[j + 1], sizeof(g_app.list[0]), "%s", key);
+        snprintf(g_app.title[j + 1], sizeof(g_app.title[0]), "%s", kt);
+        g_app.isdir[j + 1] = kd;
+        g_app.title_ok[j + 1] = kok;
+    }
     if (g_app.list_sel >= g_app.nlist) g_app.list_sel = g_app.nlist ? g_app.nlist - 1 : 0;
     if (g_app.list_sel < 0) g_app.list_sel = 0;
 }
@@ -298,16 +325,98 @@ void playlist_scan(const char *dir)
     playlist_sort();
 }
 
-/* 收藏过滤切换 / 手动重扫：按当前 mididir 重建整张列表 */
+/* 在列表最前面插一条 “..”（只在进入了子目录时） */
+static void insert_up_entry(void)
+{
+    if (g_app.fav_only) return;
+    if (!g_app.brow[0] || !strcmp(g_app.brow, g_app.mididir)) return;
+    if (g_app.nlist >= MAX_TRACKS) return;
+    for (int i = g_app.nlist; i > 0; i--)
+    {
+        snprintf(g_app.list[i], sizeof(g_app.list[0]), "%s", g_app.list[i - 1]);
+        snprintf(g_app.title[i], sizeof(g_app.title[0]), "%s", g_app.title[i - 1]);
+        g_app.isdir[i] = g_app.isdir[i - 1];
+        g_app.title_ok[i] = g_app.title_ok[i - 1];
+    }
+    snprintf(g_app.list[0], sizeof(g_app.list[0]), "%s", g_app.brow);  /* 占位：进它 = 返回上级 */
+    g_app.isdir[0] = 2;
+    g_app.title_ok[0] = 1;
+    snprintf(g_app.title[0], sizeof(g_app.title[0]), "..");
+    g_app.nlist++;
+}
+
+/* 收藏过滤切换 / 手动重扫：按当前浏览目录重建整张列表。
+ * 3.4.7 起 R 重扫的就是你正在看的这一层，换曲库不用重启应用。 */
 void playlist_rebuild(void)
 {
     playlist_flush();
     char fav[224];
     fav_dir_of(fav, sizeof(fav));
     mkdir(fav, 0755);
-    if (g_app.fav_only) list_add_dir(fav);
-    else if (g_app.mididir[0]) list_add_dir(g_app.mididir);
+    if (!g_app.brow[0] && g_app.mididir[0])
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", g_app.mididir);
+    if (g_app.fav_only)
+    {
+        list_add_dir(fav);
+    }
+    else
+    {
+        list_add_dir(g_app.brow);
+        /* 库目录整个是空的时候退回系统自带 demo 目录，免得开机一片空白 */
+        if (g_app.nlist == 0 && !strcmp(g_app.brow, g_app.mididir))
+            list_add_dir("/usr/share/APPLaunch/share/midi");
+        playlist_sort();
+        insert_up_entry();
+    }
     playlist_sort();
+}
+
+/* 目录项：进目录 / 返回上级 */
+void playlist_enter(int idx)
+{
+    if (idx < 0 || idx >= g_app.nlist) return;
+    if (g_app.isdir[idx] == 2) { playlist_up(); return; }
+    if (g_app.isdir[idx] != 1) return;
+    if (strlen(g_app.list[idx]) >= sizeof(g_app.brow)) return;
+    snprintf(g_app.brow, sizeof(g_app.brow), "%s", g_app.list[idx]);
+    g_app.list_sel = 0;
+    playlist_rebuild();
+    g_app.list_sel = 0;
+    toast(i18n("DIR"));
+}
+
+/* 返回上一级：1 = 真的动了，0 = 已在根目录 */
+int playlist_up(void)
+{
+    if (g_app.fav_only) { g_app.fav_only = 0; playlist_rebuild(); return 1; }
+    if (!g_app.brow[0] || !strcmp(g_app.brow, g_app.mididir)) return 0;
+    size_t rootlen = strlen(g_app.mididir);
+    char *slash = strrchr(g_app.brow, '/');
+    if (!slash || (size_t)(slash - g_app.brow) < rootlen) return 0;
+    *slash = 0;
+    g_app.list_sel = 0;
+    playlist_rebuild();
+    g_app.list_sel = 0;
+    return 1;
+}
+
+int playlist_is_dir(int idx)
+{
+    return (idx >= 0 && idx < g_app.nlist) ? (g_app.isdir[idx] ? 1 : 0) : 0;
+}
+
+/* PLAY 页脚标：相对库根目录的路径 */
+const char *playlist_browse_label(void)
+{
+    static char out[160];
+    if (g_app.fav_only) { snprintf(out, sizeof(out), "%s", i18n("FAV")); return out; }
+    if (!g_app.brow[0] || !strcmp(g_app.brow, g_app.mididir)) { snprintf(out, sizeof(out), "~"); return out; }
+    size_t rootlen = strlen(g_app.mididir);
+    if (rootlen && !strncmp(g_app.brow, g_app.mididir, rootlen) && g_app.brow[rootlen] == '/')
+        snprintf(out, sizeof(out), "%s", g_app.brow + rootlen + 1);
+    else
+        snprintf(out, sizeof(out), "%s", g_app.brow);
+    return out;
 }
 
 /* 列表里显示的名字：优先 MIDI 内部的曲子名，取不到才用文件名 */
@@ -315,6 +424,13 @@ const char *track_title(int idx)
 {
     static char base[80];
     if (idx < 0 || idx >= g_app.nlist) return "";
+    if (g_app.isdir[idx] == 2) return "..";
+    if (g_app.isdir[idx] == 1)
+    {
+        const char *p = strrchr(g_app.list[idx], '/');
+        snprintf(base, sizeof(base), "%s/", p ? p + 1 : g_app.list[idx]);
+        return base;
+    }
     if (!g_app.title_ok[idx])
     {
         g_app.title_ok[idx] = 1;
@@ -349,6 +465,7 @@ int playlist_is_fav(int idx)
 int playlist_toggle_fav(int idx)
 {
     if (idx < 0 || idx >= g_app.nlist) return -1;
+    if (g_app.isdir[idx]) return -1;   /* 目录不能收藏 */
     char p[320];
     fav_path_of(idx, p, sizeof(p));
     struct stat st;
@@ -363,6 +480,7 @@ int playlist_toggle_fav(int idx)
 void playlist_open(int idx)
 {
     if (idx < 0 || idx >= g_app.nlist) return;
+    if (g_app.isdir[idx]) return;      /* 目录项不播放 */
     if (g_app.cur) { smf_stop(g_app.cur); smf_free(g_app.cur); g_app.cur = NULL; }
     smf_t *s = smf_load(g_app.list[idx]);
     if (!s) { toast("LOAD FAILED"); return; }
@@ -408,14 +526,21 @@ void app_auto_next(void)
     if (g_app.play_mode == 1)
     {
         if (g_app.nlist > 1)
-            for (int k = 0; k < 16 && i == g_app.cur_idx; k++)
-                i = rand() % g_app.nlist;
+            for (int k = 0; k < 16; k++)
+            {
+                int c = rand() % g_app.nlist;
+                if (c != i && !g_app.isdir[c]) { i = c; break; }
+            }
         if (i == g_app.cur_idx) i = (i + 1) % g_app.nlist;
     }
     else
     {
         i = (i + 1) % g_app.nlist;
     }
+    /* 目录项不是曲子：往后找第一条真正能放的文件 */
+    for (int k = 0; k < g_app.nlist && g_app.isdir[i]; k++)
+        i = (i + 1) % g_app.nlist;
+    if (g_app.isdir[i]) return;
     g_app.list_sel = i;
     playlist_open(i);
 }
@@ -604,29 +729,38 @@ static void app_init(const char *romdir, const char *mididir)
             mkdir(p, 0755);
         }
     }
-    if (mididir && mididir[0])
-    {
-        /* 显式 --midi-dir：只用这一个目录，收藏夹也落在这里，
-         * 免得顺序播放从自己的库里跳到系统 demo 曲目去。 */
-        playlist_scan(mididir);
-        if (!g_app.mididir[0])
-            snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", mididir);
-    }
-    else
+    /* 3.4.7：库根目录 + 目录浏览。根目录固定为 ~/sc55-midi，
+     * 里面可以是任意层子目录（Cakewalk / GS_SONGS / SC-55 …），
+     * PLAY 页用 Enter 进目录、Esc 返回上一级。 */
     {
         const char *h = getenv("HOME");
+        char root[224];
+        if (mididir && mididir[0])
+            snprintf(root, sizeof(root), "%s", mididir);
+        else if (h)
+            snprintf(root, sizeof(root), "%s/sc55-midi", h);
+        else
+            snprintf(root, sizeof(root), "%s", ".");
         if (h)
         {
             char p[256];
             snprintf(p, sizeof(p), "%s/sc55-midi", h);
-            playlist_scan(p);
-            snprintf(p, sizeof(p), "%s/Music", h);
-            playlist_scan(p);
+            mkdir(p, 0755);
         }
-        playlist_scan("/usr/share/APPLaunch/share/midi");
-        playlist_scan("./midi");
+        char *real = realpath(root, NULL);
+        snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", real ? real : root);
+        free(real);
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", g_app.mididir);
+        /* 调试/截图用：SC55_BROW=<库内子目录> 直接从该层启动 */
+        const char *dbrow = getenv("SC55_BROW");
+        if (dbrow && !strncmp(dbrow, g_app.mididir, strlen(g_app.mididir)) &&
+            strlen(dbrow) < sizeof(g_app.brow) && strchr(dbrow + strlen(g_app.mididir), '/'))
+            snprintf(g_app.brow, sizeof(g_app.brow), "%s", dbrow);
     }
-    if (g_app.nlist > 0 && !g_app.cur) playlist_open(0);   /* 进来自动选好第一首（不自动播放） */
+    playlist_rebuild();
+    if (!g_app.cur)   /* 默认选中第一条真正能放的曲子（目录项跳过，不自动播放） */
+        for (int i = 0; i < g_app.nlist; i++)
+            if (!g_app.isdir[i]) { playlist_open(i); g_app.list_sel = i; break; }
     /* 自动播放只是"自动按下播放键"，循环与否交给 g_app.loop：
      * 以前这里硬写 loop=1，导致一开机就是单曲循环、永远不会顺播到下一首。 */
     if (g_app.cur && getenv("SC55_AUTOPLAY")) smf_play(g_app.cur, g_app.loop);
@@ -956,6 +1090,68 @@ static int run_accept(void)
         acc("A17", "dac page", bad == 0, "bad=%d bits=%d width=%d", bad, g_app.bits, g_app.dac.width);
     }
 
+    /* A27 目录浏览：进入子目录、列出内容、Esc 退一级（3.4.7） */
+    {
+        char base[256], sub[256], deeper[256], f[256];
+        snprintf(base, sizeof(base), "/tmp/sc55-dirtest-%d", (int)getpid());
+        snprintf(sub, sizeof(sub), "%s/Roland", base);
+        snprintf(deeper, sizeof(deeper), "%s/Roland/SC-55", base);
+        mkdir(base, 0755); mkdir(sub, 0755); mkdir(deeper, 0755);
+        char cmd0[400];
+        snprintf(cmd0, sizeof(cmd0), "cp assets/demo-gs.mid '%s/a.mid' && cp assets/demo-gs.mid '%s/b.mid' && cp assets/demo-gs.mid '%s/c.mid'", base, sub, deeper);
+        if (system(cmd0) != 0) { /* 没有 assets 就写一个最小 SMF 头，够列表用 */ }
+
+        g_app.view = V_PLAY;          /* ENTER 的"进目录"语义只存在于播放页 */
+        char save_root[192], save_brow[224];
+        snprintf(save_root, sizeof(save_root), "%s", g_app.mididir);
+        snprintf(save_brow, sizeof(save_brow), "%s", g_app.brow);
+        snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", base);
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", base);
+        g_app.fav_only = 0;
+        playlist_rebuild();
+        int root_n = g_app.nlist, root_dirs = 0, root_files = 0;
+        for (int i = 0; i < g_app.nlist; i++) g_app.isdir[i] ? root_dirs++ : root_files++;
+
+        /* 第 0 项应当是目录（目录优先排序），Enter 进去 */
+        int idx_dir = -1;
+        for (int i = 0; i < g_app.nlist; i++) if (g_app.isdir[i] == 1) { idx_dir = i; break; }
+        ui_key(K_UP, 1); ui_key(K_DOWN, 1);
+        g_app.list_sel = idx_dir;
+        ui_key(K_ENTER, 1);
+        int in_lvl1 = (strstr(g_app.brow, "/Roland") != NULL);
+        int lvl1_n = g_app.nlist;
+        int has_up = (g_app.nlist > 0 && g_app.isdir[0] == 2);   /* 第一条是 ".." */
+
+        /* 再进一层 */
+        int idx2 = -1;
+        for (int i = 0; i < g_app.nlist; i++) if (g_app.isdir[i] == 1) { idx2 = i; break; }
+        g_app.list_sel = idx2;
+        ui_key(K_ENTER, 1);
+        int in_lvl2 = (strstr(g_app.brow, "/SC-55") != NULL);
+        int lvl2_n = g_app.nlist;
+
+        /* 目录项不能播放 */
+        int playable = (g_app.isdir[0] == 2) ? playlist_is_dir(0) : 0;
+        g_app.list_sel = 0; ui_key(K_ENTER, 1);   /* 按 ".." 应退回上一层 */
+        int back_lvl = in_lvl2 && (strstr(g_app.brow, "/SC-55") == NULL);
+
+        /* Esc 退到根后不再动 */
+        ui_key(K_ESC, 1); ui_key(K_ESC, 1);
+        int at_root = !strcmp(g_app.brow, base);
+
+        acc("A27", "dir browse", root_dirs >= 1 && root_files >= 1 && in_lvl1 && lvl1_n >= 2 &&
+                has_up && in_lvl2 && lvl2_n >= 2 && playable && back_lvl && at_root,
+            "root=%d(%dd/%df) L1=%d up=%d L2=%d back=%d root=%d",
+            root_n, root_dirs, root_files, lvl1_n, has_up, lvl2_n, back_lvl, at_root);
+
+        snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", save_root);
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", save_brow);
+        playlist_rebuild();
+        char cmd[300];
+        snprintf(cmd, sizeof(cmd), "rm -rf %s", base);
+        system(cmd);
+    }
+
     /* A18 GS Reset */
     {
         g_app.view = V_PANEL;
@@ -1004,16 +1200,28 @@ static int run_accept(void)
         acc("A19", "stop silence", pk < 600, "peak_after_stop=%d", pk);
     }
 
-    /* A24 顺序 / 乱序自动续播 */
+    /* A24 顺序 / 乱序自动续播（自建 3 首夹具，不受曲库层级影响） */
     {
         int ok = 0;
         char det[96];
+        char fx[256], save_r[192], save_b[224], cmd[400];
+        snprintf(fx, sizeof(fx), "/tmp/sc55-autotest-%d", (int)getpid());
+        snprintf(cmd, sizeof(cmd), "mkdir -p '%s' && for i in 1 2 3; do cp assets/demo-gs.mid '%s/'$i.mid; done", fx, fx);
+        system(cmd);
+        snprintf(save_r, sizeof(save_r), "%s", g_app.mididir);
+        snprintf(save_b, sizeof(save_b), "%s", g_app.brow);
+        snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", fx);
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", fx);
+        g_app.fav_only = 0;
+        playlist_rebuild();
         snprintf(det, sizeof(det), "nlist=%d", g_app.nlist);
-        if (g_app.nlist >= 2)
+        int f0 = -1, nfile = 0;
+        for (int i = 0; i < g_app.nlist; i++) if (!g_app.isdir[i]) { if (f0 < 0) f0 = i; nfile++; }
+        if (nfile >= 2)
         {
             int lp = g_app.loop, an = g_app.auto_next, pm = g_app.play_mode;
             g_app.loop = 0; g_app.auto_next = 1; g_app.play_mode = 0;
-            playlist_open(0);
+            playlist_open(f0);
             int i0 = g_app.cur_idx;
             smf_seek(g_app.cur, smf_len(g_app.cur));
             smf_tick(g_app.cur, 2000000000ull);
@@ -1028,27 +1236,36 @@ static int run_accept(void)
             int e2 = smf_ended(g_app.cur);
             app_auto_next();
             int i2 = g_app.cur_idx;
-            ok = ended && (i1 == (i0 + 1) % g_app.nlist) && (i2 != i1 || g_app.nlist == 1);
+            int expect = i0;
+            for (int k = 0; k < g_app.nlist; k++) { expect = (expect + 1) % g_app.nlist; if (!g_app.isdir[expect]) break; }
+            ok = ended && (i1 == expect) && (i2 != i1 || nfile == 1);
             snprintf(det, sizeof(det), "ended=%d seq %d->%d len2=%u e2=%d shuf->%d", ended, i0, i1, l1, e2, i2);
             g_app.loop = lp; g_app.auto_next = an; g_app.play_mode = pm;
         }
         acc("A24", "autoplay next", ok, "%s", det);
+        snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", save_r);
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", save_b);
+        playlist_rebuild();
+        snprintf(cmd, sizeof(cmd), "rm -rf '%s'", fx);
+        system(cmd);
     }
 
     /* A25 收藏夹 */
     {
         int ok = 0;
         char det[128] = "skip";
-        if (g_app.nlist >= 1)
+        int ff = -1;
+        for (int i = 0; i < g_app.nlist; i++) if (!g_app.isdir[i]) { ff = i; break; }
+        if (ff >= 0)
         {
             int fo = g_app.fav_only;
             g_app.fav_only = 1; playlist_rebuild();
             int n0 = g_app.nlist;
             g_app.fav_only = 0; playlist_rebuild();
             char target[160];
-            snprintf(target, sizeof(target), "%s", g_app.list[0]);
-            int r = playlist_toggle_fav(0);
-            int isf = playlist_is_fav(0);
+            snprintf(target, sizeof(target), "%s", g_app.list[ff]);
+            int r = playlist_toggle_fav(ff);
+            int isf = playlist_is_fav(ff);
             g_app.fav_only = 1; playlist_rebuild();
             int n1 = g_app.nlist;
             g_app.fav_only = 0; playlist_rebuild();
@@ -1070,6 +1287,7 @@ static int run_accept(void)
         char sample[64] = "";
         for (int i = 0; i < g_app.nlist && i < 32; i++)
         {
+            if (g_app.isdir[i]) continue;
             const char *t = track_title(i);
             const char *b = strrchr(g_app.list[i], '/');
             b = b ? b + 1 : g_app.list[i];

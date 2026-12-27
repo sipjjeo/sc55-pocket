@@ -14,7 +14,7 @@ BACKDROP = os.path.join(ROOT, "artwork", "cover-backdrop.png")
 SHOT = os.path.join(ROOT, "store", "screenshots", "store_panel.png")
 OUT = os.path.join(ROOT, "artwork", "sc55-pocket-cover.png")
 
-VER = "v3.4.6"
+VER = "v3.4.7"
 AMBER = (255, 158, 32)
 AMBER_DIM = (214, 132, 40)
 GREY = (168, 172, 180)
@@ -88,7 +88,7 @@ def main():
     # 卖点
     feats = [
         "741×268 点阵液晶 1:1 等比复刻",
-        "358 首播放列表 · 10 段图形 EQ",
+        "目录浏览曲库 · 248 首 Roland 集",
         "ALSA 直出 24-bit · 欠载 0",
     ]
     fy = 546

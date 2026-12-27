@@ -21,10 +21,11 @@ typedef struct {
     dac_cfg_t dac;
     eq_t     *eq;
 
-    /* 播放列表 */
+    /* 播放列表（3.4.7 起带目录层级） */
     char      list[MAX_TRACKS][160];
     char      title[MAX_TRACKS][64];   /* 从 MIDI meta 0x03 读出的曲子名（懒加载） */
     unsigned char title_ok[MAX_TRACKS];
+    unsigned char isdir[MAX_TRACKS];   /* 0 = .mid 文件，1 = 子目录，2 = 上级目录(..) */
     int       nlist;
     int       list_sel;
     int       cur_idx;                 /* 当前播放曲在列表中的下标 */
@@ -33,7 +34,8 @@ typedef struct {
     int       play_mode;               /* 0 = 顺序播放，1 = 乱序播放 */
     int       auto_next;               /* 一首放完自动下一首 */
     int       fav_only;                /* 列表只显示收藏夹 */
-    char      mididir[192];            /* MIDI 根目录 */
+    char      mididir[192];            /* MIDI 库根目录（= ~/sc55-midi） */
+    char      brow[224];               /* 当前浏览的目录（根目录或它的子目录） */
 
     /* 面板参数（16 声部） */
     int       part;             /* 1..16 当前声部 */
@@ -99,6 +101,10 @@ void     send_all_notes_off(void);
 void     playlist_scan(const char *dir);
 void     playlist_rebuild(void);
 void     playlist_open(int idx);
+void     playlist_enter(int idx);      /* 目录项：进目录 / 返回上级（..） */
+int      playlist_up(void);            /* 返回上级目录，1 = 动了，0 = 已在根 */
+int      playlist_is_dir(int idx);     /* 目录项返回 1 */
+const char *playlist_browse_label(void); /* 相对根目录的路径，给 PLAY 页脚标 */
 const char *track_title(int idx);      /* 曲子名（无 meta 时退化到文件名） */
 int      playlist_is_fav(int idx);
 int      playlist_toggle_fav(int idx); /* 1 加入，0 移出，-1 失败 */

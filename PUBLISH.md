@@ -5,8 +5,8 @@
 | 字段 | 值 |
 |---|---|
 | 应用名 | `SC55 Pocket`（slug / 包名 `sc55-pocket`） |
-| 版本 | **3.4.6** |
-| 包 | `dist/sc55-pocket_3.4.6_arm64.deb`（916 KB，Installed-Size 2012 KB） |
+| 版本 | **3.4.7** |
+| 包 | `dist/sc55-pocket_3.4.7_arm64.deb`（916 KB，Installed-Size 2012 KB） |
 | 目标设备 | M5Stack CardputerZero（Debian 13 trixie，aarch64，A53×4，352 MB RAM，320×170 fb0，ES8389 codec） |
 | 架构 | `arm64`，`zig c++ -target aarch64-linux-gnu.2.28 -mcpu=cortex_a53`，strip 后 1.8 MB |
 | 上游 | <https://github.com/masanaohayashi/Nuked-SC55>（native engine 分支） |
@@ -44,7 +44,7 @@
 
 ```bash
 python3 ~/.doubao/agent_mode/workspace/.user_skills/cardputer-zero-app/scripts/prepublish_check.py \
-  --deb dist/sc55-pocket_3.4.6_arm64.deb --app-dir .
+  --deb dist/sc55-pocket_3.4.7_arm64.deb --app-dir .
 # -> Prepublish check passed.
 ```
 
@@ -52,18 +52,20 @@ python3 ~/.doubao/agent_mode/workspace/.user_skills/cardputer-zero-app/scripts/p
 
 ## 实机验证（192.168.2.52，CardputerZero）
 
-- `dpkg -l sc55-pocket` → `ii 3.4.6 arm64`
+- `dpkg -l sc55-pocket` → `ii 3.4.7 arm64`
 - 播放：ALSA `32000 Hz / 24 bit`，DAC 页帧数递增，欠载 0
-- 4 张 Store 截图均取自实机 `/dev/fb0` 帧缓冲（英文界面 `lang=1`），非主机渲染
+- 4 张 Store 截图均取自实机 `/dev/fb0` 帧缓冲（英文界面 `SC55_LANG=en`、琥珀配色 `SC55_THEME=0`），非主机渲染
+- 3.4.7 曲库替换为本地 Roland/SGM-Pro 集（7 个目录 / 248 首，66 MB），旧 358 首目录保留为 `midi.old-358` 备份
+- 新增自测 A27「dir browse」：建临时树 → 进目录 → 验 `..` → 退到根，实机 `--accept` 29 项 PASS
 
 ## 已发布 / 提交记录
 
 | 项目 | 链接 / 结果 |
 |---|---|
 | GitHub 仓库 | https://github.com/sipjjeo/sc55-pocket |
-| Release v3.4.6 | https://github.com/sipjjeo/sc55-pocket/releases/tag/v3.4.6 （deb 938,460 B；附 `SC55-CZ.mp4` 实机演示 12.3 MB） |
+| Release v3.4.7 | https://github.com/sipjjeo/sc55-pocket/releases/tag/v3.4.7 （deb 942,610 B / sha256 `6c94f83a…215b`；附 `SC55-CZ.mp4` 实机演示 12.3 MB） |
 | 实机演示视频 | `docs/demo/SC55-CZ.mp4`（仓库内可在线播放） |
-| Store 提交 | PR https://github.com/CardputerZero/packages/pull/1984 （head `sipjjeo:publish/sc55-pocket-3.4.6-1798299058`） |
+| Store 提交 | PR https://github.com/CardputerZero/packages/pull/1984 （head `sipjjeo:publish/sc55-pocket-3.4.7-1798299058`） |
 | CI 校验 | `validate` → **success**（Package Validation Passed） |
 | 人工审核 | 首次上架需维护者合并；实机视频已作为 PR 评论发布 |
 

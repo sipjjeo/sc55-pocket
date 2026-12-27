@@ -1,4 +1,4 @@
-# 🎹 SC-55 POCKET · v3.4.6
+# 🎹 SC-55 POCKET · v3.4.7
 
 ### A real Roland SC-55 Sound Canvas, living inside a CardputerZero.
 
@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-3.4.6-ff9e20?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-3.4.7-ff9e20?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-CardputerZero-1f2328?style=flat-square">
   <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-blue?style=flat-square">
   <img alt="engine" src="https://img.shields.io/badge/engine-Nuked--SC55_native-9b5de5?style=flat-square">
@@ -44,7 +44,7 @@ The pitch: **the SC-55 panel and its LCD are reproduced pixel-for-pixel**, while
 **byte-exact at 32000 Hz with zero resampling**. A 352 MB handheld plays DOS-era game soundtracks
 through the same sample ROMs and the same resonant filter model as the 1991 rack unit.
 
-| | Old v2 (H8 emulation) | **v3.4.6 (native engine)** |
+| | Old v2 (H8 emulation) | **v3.4.7 (native engine)** |
 |---|---|---|
 | Core | `nukeykt/Nuked-SC55`: 68k MCU + PCM cycle-accurate emulation | Header-only **`sc55::NativeSynth`** from the fork (upstream dropped the H8 emulation) |
 | Sample rate | 66207 Hz → downsample to 44100/48000 | **Fixed 32000 Hz**, straight out, no resampler in the path |
@@ -112,6 +112,25 @@ to be all paper — the main panel's LCD window then rendered as an empty block 
 back to source colours, an unpopulated buffer draws a "standby glass", and the panel LCD window is
 **always** the real machine panel.
 
+**10 · The playlist is a file browser, not a flat dump.**
+Folders and tracks live in the same list: directories first (drawn in amber with a trailing `/`),
+then files. `Enter` walks into a folder, the `..` entry walks back out, and the footer always shows
+`DIR <path>` relative to `~/sc55-midi` (`DIR ~` at the root). Esc pops one level before it leaves the
+page — so a 6-deep Roland tree (Cakewalk / GS_SONGS / SC-8820 / SC-8850 / demos …) is navigable with
+three keys and no config file. Rows past the 7th scroll with the cursor; only files are playable, so
+`Enter` on a folder never tries to "load" a directory.
+
+**11 · Track names still come from inside the file.**
+Directory browsing did not degrade titles to filenames: entering `Cakewalk/` shows
+`BASSOMANIA`, `Boston Rain`, `Downtown`, `I'm Walking, Cake…` — the SMF `meta 0x03` names,
+Shift-JIS/GBK → UTF-8, with the bundled 5 000-glyph set. Long names marquee the same way they always did.
+
+**12 · Rescan rescans *where you are*.**
+`R` used to re-walk only the library root, so dropping new files into a shared folder did nothing until
+a restart — and, once the root was empty, pressing `R` also flushed the 358-track fallback list out of
+memory. 3.4.7 rebuilds the list from the directory you are actually standing in, keeps the cursor
+sane, and only falls back to `/usr/share/APPLaunch/share/midi` when the library root is genuinely empty.
+
 ---
 
 ## 🖼 Gallery
@@ -128,8 +147,11 @@ bars carrying title / timecode / key hints. Note the channel numbers 1–16 unde
 
 <img src="docs/screenshots/02-lcd.png" alt="LCD full screen" width="800">
 
-**PLAY — 358 tracks, real titles.** Sequential or shuffle, auto-advance, favourites as a `favorites/`
-symlink folder, speed 50–200 %, transpose, loop, per-channel mute grid.
+**PLAY — folder browsing + real titles.** Here the library root is a 248-track Roland set spread over 7
+folders; the list shows directories first (`Cakewalk/`, `GS_SONGS/`, `Hyperg/` …), the footer says
+`DIR ~`, and walking into `Cakewalk/` lands on `BASSOMANIA`, `Boston Rain`, `Downtown` — the names from
+inside the `.mid`, not the filenames. Sequential or shuffle, auto-advance, favourites (`favorites/`
+symlink folder), speed 50–200 %, transpose, loop, per-channel mute grid.
 
 <img src="docs/screenshots/03-play.png" alt="Play view" width="800">
 
@@ -146,9 +168,9 @@ and **DIAG** (engine throughput, buffer occupancy, xrun counter, FPS) — press 
 ## 📦 Install
 
 ```bash
-curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.6_arm64.deb
-scp sc55-pocket_3.4.6_arm64.deb daxiong@cardputerzero:/tmp/
-ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.6_arm64.deb'
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.7_arm64.deb
+scp sc55-pocket_3.4.7_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
 ```
 
 `SC55 Pocket` then shows up in APPLaunch. Entry:
@@ -177,8 +199,21 @@ and makes the next launch instant.
 
 ### 🎵 Music
 
-Drop `.mid` files into `~/sc55-midi`, `~/Music`, `/usr/share/APPLaunch/share/midi` or `midi/` next to the
-binary. A demo `demo-gs.mid` ships in the package. `SC55_AUTOPLAY=1` starts playback immediately.
+The library root is **`~/sc55-midi`** (created on first start, `--midi-dir` overrides it). Its subfolders
+become playlist directories, so you can keep a whole collection with its original tree:
+
+```bash
+# replace the whole library with a Roland set kept on your PC (folders are preserved)
+tar -czf roland.tgz -C "/path/to/Roland" .
+scp roland.tgz daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'mkdir -p ~/sc55-midi && tar -xzf /tmp/roland.tgz -C ~/sc55-midi'
+```
+
+`R` rescans the folder you are currently in (no restart, no cursor reset). `.mid` and `.kar` are picked
+up, everything else in the tree is ignored, and folders named `favorites` directly under the root are
+reserved for the favourites list. Older locations (`~/Music`, `/usr/share/APPLaunch/share/midi`,
+`./midi`) are only used as a fallback when the library root is empty. A demo `demo-gs.mid` ships in the
+package, and `SC55_AUTOPLAY=1` starts playback immediately.
 
 ---
 
@@ -188,14 +223,14 @@ binary. A demo `demo-gs.mid` ships in the package. `SC55_AUTOPLAY=1` starts play
 |---|---|
 | `TAB` | PANEL / PLAY / EQ / DAC / DIAG |
 | `↑ ↓ ← →` | Move cursor; on PANEL left/right edit the parameter and send MIDI live |
-| `Enter` | Load track / toggle |
+| `Enter` | PLAY: enter a folder / load a track; elsewhere: toggle |
 | `Space` | PANEL: GS Reset · PLAY: play/pause |
 | `M` / `L` | PLAY: loop mode |
 | `P` | EQ: next preset · PLAY: sequential / shuffle |
 | `X` | PLAY: auto-advance on/off |
 | `V` | PLAY: favourites only |
 | `B` / `fn+B` | Add / remove current track from favourites |
-| `R` | Rescan MIDI folder |
+| `R` | Rescan the folder you are browsing |
 | `+/−` | Volume (or fine-tune current item) |
 | `fn+U` / `fn+I` | Backlight +10 / −10 % (15–100, persisted) |
 | `fn+Q` / `fn+W` / `fn+E` | Play-pause / previous / next |
@@ -203,7 +238,7 @@ binary. A demo `demo-gs.mid` ships in the package. `SC55_AUTOPLAY=1` starts play
 | `fn+S` / `fn+D` | Volume down / up |
 | `fn+K` / `fn+N` | HOME / END |
 | `fn+L` / `fn+M` | PAGE UP / PAGE DOWN |
-| `Esc` | Short: back to PANEL · **long (0.8 s): quit** |
+| `Esc` | PLAY: up one folder · Short: back to PANEL · **long (0.8 s): quit** |
 
 ---
 
@@ -216,7 +251,7 @@ make -j4
 
 # aarch64 cross build (zig — no arm64 toolchain, no SDL/ALSA headers needed)
 make TARGET=zig -j4                        # -> build/arm64/sc55-pocket (~1.8 MB stripped)
-VER=3.4.6 bash scripts/package-deb.sh      # -> dist/sc55-pocket_3.4.6_arm64.deb
+VER=3.4.7 bash scripts/package-deb.sh      # -> dist/sc55-pocket_3.4.7_arm64.deb
 
 # self-test / sweep
 ./build/host/sc55-pocket --rom roms --no-audio --accept
@@ -248,18 +283,22 @@ scripts/             packaging, cover generation, demo MIDI
 
 | Item | Result |
 |---|---|
-| Install | `dpkg -l` → `ii sc55-pocket 3.4.6 arm64` |
+| Install | `dpkg -l` → `ii sc55-pocket 3.4.7 arm64` |
 | Engine boot | romset `AUTO` → v1.21 recognised, cache generated, instant next launch |
 | Throughput | `--bench` 772 k frames/s (≈24× realtime), idle CPU < 5 % |
 | Playback | ~50 % of one core, RSS 22 MB, ALSA `pulse` 32000 Hz / 24 bit, **0 xruns** |
 | Audio check | `--sweep` (2 s window) demo: `peak=2286 frames=64000` → not silent |
 | LCD | matches the physical SC-55 panel: PART / INSTRUMENT / LEVEL / PAN / REVERB / CHORUS / K SHIFT / MIDI CH + 1–16 meters |
-| Host accept | `--accept` all PASS except A03 (host has no ES8389 codec) |
+| Folder browse | 7-folder / 248-track Roland library listed with directories first, `DIR ~` footer, `Enter`/`Esc` round-trip, `..` entry |
+| Host accept | `--accept` 29 PASS, only A03 FAIL (host has no ES8389 codec) — incl. **A27 dir browse** (enter / `..` / back to root) |
 
 ---
 
 ## 📝 Changelog
 
+- **3.4.7** — **folder browsing**: playlist shows directories first, `Enter` descends, `..` / `Esc`
+  goes back up, footer shows the current directory; `R` rescans the folder you are in; library root is
+  `~/sc55-midi` with the old search path as fallback only; self-test **A27** covers the whole navigation.
 - **3.4.6** — LCD page footer follows the UI language (no more mixed Chinese in English mode).
 - **3.4.5** — panel LCD window can never blank out (calibration no longer gates rendering), standby glass,
   panel window pinned to the real machine panel, `SC55_NOINK` debug switch.
@@ -319,7 +358,7 @@ scripts/             packaging, cover generation, demo MIDI
 |---|---|---|
 | 1 | **PANEL** | 引擎驱动的琥珀点阵液晶、实时 L/R 电平、`GS OUT` 灯、窗内走带与曲名；右侧八组参数键 |
 | 2 | **LCD**（`F` 全屏） | 同一块 741×268 点阵整幅 1:1 缩放，上下两条机身信息带；底部 1–16 通道号受像素密度限制会挤在一起 |
-| 3 | **PLAY** | 358 首列表（真实曲名）、顺序 / 乱序、续播、收藏夹、速度 50–200 %、移调、循环、16 通道静音 |
+| 3 | **PLAY** | **目录浏览**：目录在前（`Cakewalk/`、`GS_SONGS/`…），`Enter` 进入、`..`/`Esc` 退一层，页脚显示当前目录；曲名取 SMF 内部名；顺序 / 乱序、续播、收藏夹、速度 50–200 %、移调、循环、16 通道静音 |
 | 4 | **EQ** | 10 段图形 EQ ±12 dB、实时曲线、6 组预设、直通、前级 + −1 dB 限幅 |
 
 另外还有 **DAC**（采样率 / 位深 / 抖动 / 限幅 / DC / 去加重 / 宽度 / 过采样 + 信号链）与
@@ -328,16 +367,20 @@ scripts/             packaging, cover generation, demo MIDI
 ## 装到机器上
 
 ```bash
-curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.6_arm64.deb
-scp sc55-pocket_3.4.6_arm64.deb daxiong@cardputerzero:/tmp/
-ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.6_arm64.deb'
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.7_arm64.deb
+scp sc55-pocket_3.4.7_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
 ```
 
 装完 APPLaunch 里出现 **SC55 Pocket**。ROM（版权，需自备 v1.21 套件）放进
-`/usr/share/APPLaunch/share/sc55-rom/`；`.mid` 放进 `~/sc55-midi/` 即可在 PLAY 页播放。
+`/usr/share/APPLaunch/share/sc55-rom/`；`.mid` 放进 `~/sc55-midi/` 任意子目录，PLAY 页就是一棵可进出的目录树
+（`Enter` 进目录、`Esc` 退一层、`R` 重扫当前目录）。整库替换：`tar -czf x.tgz -C <本地Roland目录> .` 上传后
+`tar -xzf x.tgz -C ~/sc55-midi` 即可，目录结构原样保留。
 
 ## 版本要点
 
+- **3.4.7** **目录浏览**：列表目录在前、`Enter` 进入、`..` / `Esc` 退一层、页脚显示当前目录；
+  `R` 重扫当前所在目录；曲库根固定为 `~/sc55-midi`，旧路径只作空库兜底；自测新增 **A27** 覆盖整条导航链
 - **3.4.6** 液晶全屏页底部提示跟随界面语言（英文界面不再混中文）
 - **3.4.5** 主面板液晶窗永不空白（标定不再当闸门）、待机玻璃、面板窗恒为真机面板
 - **3.4.4** 背光守护（修"自动黑屏但还在放"）、`fn+U` / `fn+I` 调亮度

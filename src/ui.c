@@ -1327,17 +1327,23 @@ static void draw_play(void)
 {
     gfx_fill(0, 12, SCR_W, 142, RGB565(20, 22, 26));
     /* 列表 */
-    gfx_text(6, 15, g_app.fav_only ? i18n("FAV") : i18n("PLAYLIST"), C_ORANGE);
-    /* 播放模式 / 续播状态（字库已含这些汉字，中文界面直接写中文） */
-    gfx_text(62, 15, i18n(g_app.play_mode ? "SHUF" : "SEQ"),
-             g_app.play_mode ? C_ORANGE : C_TEXT_D);
-    gfx_text(96, 15, i18n(g_app.auto_next ? "AUTO" : "HOLD"),
-             g_app.auto_next ? C_LED_G : C_TEXT_D);
+    /* 计数先画在右上，其余标签按实际字宽顺排，放不下就截断，绝不互相压字 */
     char cnt[24];
     if (g_app.cur) snprintf(cnt, sizeof(cnt), "%d/%d", g_app.cur_idx + 1, g_app.nlist);
     else snprintf(cnt, sizeof(cnt), "-/%d", g_app.nlist);
+    int lim = 174 - gfx_textw(cnt, 1) - 6;
     gfx_textr_fit(174, 15, cnt, 40, C_TEXT_D);
+    const char *ttl = g_app.fav_only ? i18n("FAV") : i18n("LIST");
+    const char *md = i18n(g_app.play_mode ? "SHUF" : "SEQ");
+    const char *an = i18n(g_app.auto_next ? "AUTO" : "HOLD");
+    int hx = 6;
+    gfx_text(hx, 15, ttl, C_ORANGE);
+    hx += gfx_textw(ttl, 1) + 8;
+    gfx_text(hx, 15, md, g_app.play_mode ? C_ORANGE : C_TEXT_D);
+    hx += gfx_textw(md, 1) + 8;
+    gfx_text_fit(hx, 15, an, lim - hx, g_app.auto_next ? C_LED_G : C_TEXT_D);
     gfx_hline(4, 25, 172, C_EDGE);
+    /* 7 行、行距 16：最后一行落到 y=124，页脚移到 141，互不重叠 */
     int rows = 7;
     int first = 0;
     if (g_app.list_sel >= rows) first = g_app.list_sel - rows + 1;
@@ -1345,15 +1351,17 @@ static void draw_play(void)
     {
         int idx = first + i;
         if (idx >= g_app.nlist) break;
-        int y = 28 + i * 17;
+        int y = 28 + i * 16;
         int sel = (idx == g_app.list_sel);
         if (sel) gfx_rrect(4, y - 1, 172, 16, 2, C_ACCENT, RGB565(48, 36, 26));
         char num[6];
         snprintf(num, sizeof(num), "%02d", idx + 1);
         gfx_text(7, y + 4, num, sel ? C_ORANGE : C_TEXT_D);
-        /* 显示 MIDI 内部的曲子名，取不到才退化成文件名 */
-        gfx_text_fit(28, y + 4, track_title(idx), 136, sel ? C_WHITE : C_TEXT);
-        if (playlist_is_fav(idx))
+        /* 显示 MIDI 内部的曲子名（不是文件名）；目录项显示目录名 + "/" */
+        int isd = playlist_is_dir(idx);
+        uint16_t tcol = sel ? C_WHITE : (g_app.isdir[idx] == 2 ? C_TEXT_D : (isd ? C_ORANGE : C_TEXT));
+        gfx_text_fit(28, y + 4, track_title(idx), 136, tcol);
+        if (!isd && playlist_is_fav(idx))
         {
             /* 7x7 实心菱形：比原来的 3px 小点明显得多 */
             static const uint8_t dia[7] = { 1, 3, 5, 7, 5, 3, 1 };
@@ -1368,6 +1376,12 @@ static void draw_play(void)
         gfx_text(10, 60, "NO .MID FOUND", C_TEXT_D);
         gfx_text(10, 72, "PUT FILES IN:", C_TEXT_D);
         gfx_text(10, 84, "~/sc55-midi", C_ORANGE);
+    }
+    /* 当前目录（相对 ~/sc55-midi）：Enter 进目录、Esc 退一层 */
+    {
+        char path[72];
+        snprintf(path, sizeof(path), "%s %s", i18n("DIR"), playlist_browse_label());
+        gfx_texts_fit(6, 141, path, 168, C_TEXT_D);
     }
 
     /* 右侧走带 */
@@ -1448,7 +1462,7 @@ static void draw_eq(void)
         float f = eq_band_freq(i);
         if (f < 1000) snprintf(lb, sizeof(lb), "%d", (int)f);
         else snprintf(lb, sizeof(lb), "%dk", (int)(f / 1000));
-        gfx_text_c(cx, 102, lb, sel ? C_ORANGE : C_TEXT_D);
+        gfx_text_c(cx, 99, lb, sel ? C_ORANGE : C_TEXT_D);
         snprintf(lb, sizeof(lb), "%+d", (int)lroundf(g_app.dac.band_db[i]));
         gfx_text_c(cx, 25, lb, sel ? C_WHITE : C_TEXT_D);
     }
@@ -1870,6 +1884,8 @@ void ui_key(skey_t k, int down)
         g_app.view = view_step(g_app.view, +1);
         return;
     case K_ESC:
+        /* PLAY 页：还在子目录里就先退一层，退到库根再离开该页 */
+        if (g_app.view == V_PLAY && playlist_up()) return;
         if (g_app.view != V_PANEL) { g_app.view = V_PANEL; return; }
         return;
     case K_F:
@@ -1937,7 +1953,11 @@ void ui_key(skey_t k, int down)
     case V_PLAY:
         if (k == K_UP) { if (g_app.list_sel > 0) g_app.list_sel--; }
         else if (k == K_DOWN) { if (g_app.list_sel < g_app.nlist - 1) g_app.list_sel++; }
-        else if (k == K_ENTER) { playlist_open(g_app.list_sel); }
+        else if (k == K_ENTER)
+        {
+            if (playlist_is_dir(g_app.list_sel)) playlist_enter(g_app.list_sel);
+            else playlist_open(g_app.list_sel);
+        }
         else if (k == K_SPACE)
         {
             if (g_app.cur)
@@ -1970,7 +1990,7 @@ void ui_key(skey_t k, int down)
         }
         else if (k == K_INS)
         {
-            int r = playlist_toggle_fav(g_app.list_sel);
+            int r = playlist_is_dir(g_app.list_sel) ? -1 : playlist_toggle_fav(g_app.list_sel);
             if (r < 0) toast("FAV FAIL");
             else
             {
