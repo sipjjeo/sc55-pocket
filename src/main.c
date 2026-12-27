@@ -20,7 +20,7 @@
 #include "app.h"
 #include "ui.h"
 #ifndef SC55_VER
-#define SC55_VER "3.4.7"
+#define SC55_VER "3.4.8"
 #endif
 #include "gfx.h"
 #include "audio.h"
@@ -72,26 +72,97 @@ static int fb_open(void)
     return -1;
 }
 
-static void fb_flush(void)
+/* 上一次真正推进到屏幕上的画面。
+ * 单缓冲面板（virtual_size == 320x170，没有第二页可 pan）无法双缓冲，
+ * 所以“不整屏刷”是唯一能彻底消掉闪烁的办法：
+ *   1) 只把和上一帧不同的行推上去，静止画面 = 0 次写；
+ *   2) 顺便当“外部覆盖探测”——launcher 的状态挂件画到我们的画面上时，
+ *      fb 里会出现我们没写过的像素，检测到就整屏重推一次把它盖掉。 */
+static uint16_t fb_shadow[SCR_W * SCR_H];
+static int      fb_shadow_valid = 0;
+static unsigned long fb_stat_rows = 0, fb_stat_frames = 0, fb_stat_foreign = 0;
+
+static void fb_push_rows(int y0, int y1)
 {
-    if (!fb_mem) return;
     int w = fb_w < SCR_W ? fb_w : SCR_W;
-    int h = fb_h < SCR_H ? fb_h : SCR_H;
-    int ox = (fb_w - w) / 2, oy = (fb_h - h) / 2;
+    int ox = (fb_w - w) / 2;
     if (ox < 0) ox = 0;
+    int oy = (fb_h - SCR_H) / 2;
     if (oy < 0) oy = 0;
-    if (w == SCR_W && h == SCR_H && fb_stride == SCR_W * 2 && ox == 0 && oy == 0)
-    {
-        /* 整屏一次拷完，把扫描期间的撕裂窗口压到最小 */
-        memcpy(fb_mem, g_fb, (size_t)SCR_W * SCR_H * 2);
-        return;
-    }
-    for (int y = 0; y < h; y++)
+    for (int y = y0; y < y1; y++)
     {
         uint16_t *dst = (uint16_t *)(fb_mem + (size_t)(oy + y) * fb_stride) + ox;
         const uint16_t *src = &g_fb[y * SCR_W];
-        memcpy(dst, src, (size_t)w * 2);
+        if (w == SCR_W) memcpy(dst, src, (size_t)SCR_W * 2);
+        else            memcpy(dst, src, (size_t)w * 2);
     }
+}
+
+static void fb_flush(void)
+{
+    if (!fb_mem) return;
+    int h = fb_h < SCR_H ? fb_h : SCR_H;
+
+    if (!fb_shadow_valid)
+    {
+        fb_push_rows(0, h);
+        memcpy(fb_shadow, g_fb, sizeof(fb_shadow));
+        fb_shadow_valid = 1;
+        return;
+    }
+
+    /* 逐行比对（16 位整行 memcmp，108 KB/帧对这颗 A53 是噪声级开销） */
+    int y = 0;
+    while (y < h)
+    {
+        if (memcmp(&fb_shadow[y * SCR_W], &g_fb[y * SCR_W], (size_t)SCR_W * 2) == 0)
+        {
+            y++;
+            continue;
+        }
+        int y0 = y;
+        while (y < h && memcmp(&fb_shadow[y * SCR_W], &g_fb[y * SCR_W], (size_t)SCR_W * 2) != 0) y++;
+        fb_push_rows(y0, y);
+        fb_stat_rows += (unsigned long)(y - y0);
+        memcpy(&fb_shadow[y0 * SCR_W], &g_fb[y0 * SCR_W], (size_t)(y - y0) * SCR_W * 2);
+    }
+}
+
+/* 外部覆盖探测：launcher 的状态挂件、桌面时钟会直接写 /dev/fb，
+ * 表现为“我们的画面好好的，右上角突然闪一下时钟”。
+ * 每 120 ms 抽查几块区域，只要 fb 里出现我们没写过的内容就整屏重推一次。 */
+static void fb_watch_foreign(void)
+{
+    if (!fb_mem || !fb_shadow_valid) return;
+    static uint32_t last = 0;
+    uint32_t now = now_ms();
+    if (now - last < 120) return;
+    last = now;
+
+    int stride = fb_stride / 2;
+    const uint16_t *fb16 = (const uint16_t *)fb_mem;
+    /* 抽查四条边 + 右上角（挂件常驻位置） */
+    static const int xs[] = { 2, SCR_W / 2, SCR_W - 20 };
+    static const int ys[] = { 1, SCR_H / 2, SCR_H - 2 };
+    for (unsigned i = 0; i < sizeof(ys) / sizeof(ys[0]); i++)
+        for (unsigned j = 0; j < sizeof(xs) / sizeof(xs[0]); j++)
+        {
+            int y = ys[i], x = xs[j];
+            if (fb16[y * stride + x] != g_fb[y * SCR_W + x])
+            {
+                fb_push_rows(0, fb_h < SCR_H ? fb_h : SCR_H);
+                fb_stat_foreign++;
+                fb_stat_rows += (unsigned long)(fb_h < SCR_H ? fb_h : SCR_H);
+                return;
+            }
+        }
+    for (int y = 2; y < 22; y++)
+        for (int x = SCR_W - 64; x < SCR_W - 2; x += 4)
+            if (fb16[y * stride + x] != g_fb[y * SCR_W + x])
+            {
+                fb_push_rows(0, fb_h < SCR_H ? fb_h : SCR_H);
+                return;
+            }
 }
 
 /* ---------------- 键盘（evdev） ---------------- */
@@ -99,6 +170,13 @@ static int kbd_fd = -1;
 
 static int kbd_open(void)
 {
+    /* 调试/自动化用：SC55_KBD=/dev/input/eventN 强制指定键盘设备 */
+    const char *forced = getenv("SC55_KBD");
+    if (forced && forced[0])
+    {
+        int fd = open(forced, O_RDONLY | O_NONBLOCK);
+        if (fd >= 0) return fd;
+    }
     for (int i = 0; i < 12; i++)
     {
         char path[32];
@@ -142,6 +220,14 @@ static skey_t map_key(int code)
     case KEY_8: return K_8;
     case KEY_9: return K_9;
     case KEY_M: return K_M;
+    /* 3.4.8：不用按 fn 的方向/走带键。CardputerZero 的方向键在 fn 层，
+     * 单手操作时很别扭，这里把 WASD（+N/M 翻页、Q 播放暂停、Z/E 切曲）直接接到同一套语义。 */
+    case KEY_W: return K_W;
+    case KEY_A: return K_A;
+    case KEY_D: return K_D;
+    case KEY_E: return K_E;
+    case KEY_N: return K_N;
+    case KEY_Z: return K_Z;
     case KEY_L: return K_L;
     case KEY_Q: return K_Q;
     case KEY_R: return K_R;
@@ -758,9 +844,30 @@ static void app_init(const char *romdir, const char *mididir)
             snprintf(g_app.brow, sizeof(g_app.brow), "%s", dbrow);
     }
     playlist_rebuild();
-    if (!g_app.cur)   /* 默认选中第一条真正能放的曲子（目录项跳过，不自动播放） */
+    /* 默认选中第一条真正能放的曲子（目录项跳过，不自动播放） */
+    if (!g_app.cur)
         for (int i = 0; i < g_app.nlist; i++)
             if (!g_app.isdir[i]) { playlist_open(i); g_app.list_sel = i; break; }
+    /* 自动播放：目录化的曲库根目录下一首文件都没有（只有子目录），
+     * 3.4.7 的写法会让 SC55_AUTOPLAY 静默失效。这里最多下潜 8 层，
+     * 找到第一个含曲子的目录就进去播第一首。 */
+    if (getenv("SC55_AUTOPLAY"))
+    {
+        int guard = 0;
+        while (!g_app.cur && guard++ < 8)
+        {
+            int i;
+            for (i = 0; i < g_app.nlist; i++)
+                if (!g_app.isdir[i]) { playlist_open(i); g_app.list_sel = i; break; }
+            if (g_app.cur) break;
+            int entered = 0;
+            for (i = 0; i < g_app.nlist; i++)
+                if (g_app.isdir[i] == 1) { playlist_enter(i); entered = 1; break; }
+            if (!entered) break;
+            for (i = 0; i < g_app.nlist; i++)
+                if (!g_app.isdir[i]) { playlist_open(i); g_app.list_sel = i; break; }
+        }
+    }
     /* 自动播放只是"自动按下播放键"，循环与否交给 g_app.loop：
      * 以前这里硬写 loop=1，导致一开机就是单曲循环、永远不会顺播到下一首。 */
     if (g_app.cur && getenv("SC55_AUTOPLAY")) smf_play(g_app.cur, g_app.loop);
@@ -1150,6 +1257,62 @@ static int run_accept(void)
         char cmd[300];
         snprintf(cmd, sizeof(cmd), "rm -rf %s", base);
         system(cmd);
+    }
+
+    /* A28 无 fn 快捷层：WASD / N M 直接生效（3.4.8） */
+    {
+        char base[256], f1[256], f2[256], cmd[420];
+        snprintf(base, sizeof(base), "/tmp/sc55-keytest-%d", (int)getpid());
+        snprintf(f1, sizeof(f1), "%s/one.mid", base);
+        snprintf(f2, sizeof(f2), "%s/two.mid", base);
+        mkdir(base, 0755);
+        snprintf(cmd, sizeof(cmd), "cp assets/demo-gs.mid '%s' && cp assets/demo-gs.mid '%s'", f1, f2);
+        if (system(cmd) != 0) { /* 没有 assets 时列表会是 0，A28 直接不过，便于发现 */ }
+
+        char save_root[192], save_brow[224];
+        snprintf(save_root, sizeof(save_root), "%s", g_app.mididir);
+        snprintf(save_brow, sizeof(save_brow), "%s", g_app.brow);
+        snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", base);
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", base);
+        g_app.fav_only = 0;
+        playlist_rebuild();
+        int n0 = g_app.nlist;
+
+        g_app.view = V_PLAY;
+        g_app.list_sel = 0;
+        ui_key(K_S, 1);                       /* S = down */
+        int sel_s = g_app.list_sel;
+        ui_key(K_W, 1);                       /* W = up */
+        int sel_w = g_app.list_sel;
+        ui_key(K_DOWN, 1);                    /* 原生键仍然有效 */
+        int sel_arrow = g_app.list_sel;
+
+        g_app.view = V_PLAY;
+        ui_key(K_M, 1);                       /* M = 下一页 */
+        int page_next = g_app.view;
+        ui_key(K_N, 1);                       /* N = 上一页 */
+        int page_prev = g_app.view;
+
+        g_app.view = V_PANEL;
+        g_app.panel_row = 0;
+        ui_key(K_S, 1);                       /* PANEL：S = 选下一组参数 */
+        int row_s = g_app.panel_row;
+        ui_key(K_W, 1);
+        int row_w = g_app.panel_row;
+
+        int ok = (n0 >= 2) && (sel_s == 1) && (sel_w == 0) && (sel_arrow == 1) &&
+                 (page_next == V_EQ) && (page_prev == V_PLAY) &&
+                 (row_s == 1) && (row_w == 0);
+        acc("A28", "keys without fn", ok,
+            "n=%d sel S/W/arrow=%d/%d/%d page %d/%d row %d/%d",
+            n0, sel_s, sel_w, sel_arrow, page_next, page_prev, row_s, row_w);
+
+        snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", save_root);
+        snprintf(g_app.brow, sizeof(g_app.brow), "%s", save_brow);
+        playlist_rebuild();
+        snprintf(cmd, sizeof(cmd), "rm -rf %s", base);
+        system(cmd);
+        g_app.view = V_PANEL;
     }
 
     /* A18 GS Reset */
@@ -1758,8 +1921,17 @@ int main(int argc, char **argv)
         }
         ui_draw();
         fb_flush();
+        fb_watch_foreign();
         frames++;
-        if (t0 - fps_t >= 1000) { g_app.fps = frames; frames = 0; fps_t = t0; }
+        fb_stat_frames++;
+        if (t0 - fps_t >= 1000)
+        {
+            g_app.fps = frames; frames = 0; fps_t = t0;
+            if (getenv("SC55_FBSTATS"))
+                fprintf(stderr, "[fb] frames=%lu rows=%lu foreign=%lu fps=%d\n",
+                        fb_stat_frames, fb_stat_rows, fb_stat_foreign, g_app.fps);
+            fb_stat_frames = fb_stat_rows = fb_stat_foreign = 0;
+        }
         /* 恒定 50fps 刷新：固定节拍，避免活动时忽快忽慢产生闪烁感 */
         uint32_t spent = now_ms() - t0;
         if (spent < 20) usleep((20 - spent) * 1000);

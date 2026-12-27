@@ -15,6 +15,7 @@ typedef enum {
     K_VOLDOWN, K_VOLUP, K_G,
     K_PLAYPAUSE, K_NEXT, K_PREV, K_MUTE, K_HOME, K_END, K_PGUP, K_PGDN,
     K_V, K_INS, K_BLUP, K_BLDOWN,
+    K_W, K_A, K_D, K_E, K_N, K_Z,   /* 无 fn 方向/走带键（3.4.8） */
 } skey_t;
 
 typedef struct {

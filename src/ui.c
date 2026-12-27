@@ -1830,6 +1830,24 @@ void ui_key(skey_t k, int down)
 {
     if (!down) return;
 
+    /* 3.4.8：不用按 fn 的快捷层。
+     * 这台机器的方向键在 fn 层，单手拿机时按不出来；WASD 直接映射成方向键，
+     * 再加 Q 播放/暂停、Z/E 上/下一首、N/M 上/下一页，全部与原有按键同一套语义。 */
+    switch (k)
+    {
+    case K_W: k = K_UP;    break;
+    case K_A: k = K_LEFT;  break;
+    case K_D: k = K_RIGHT; break;
+    case K_S: if (g_app.view != V_EQ) k = K_DOWN; break;   /* EQ 页保留 S = 直通开关 */
+    case K_Q: k = K_PLAYPAUSE; break;
+    case K_Z: k = K_PREV;  break;
+    case K_E: k = K_NEXT;  break;
+    case K_N: k = K_PGUP;  break;
+    case K_M: k = K_PGDN;  break;
+    default: break;
+    }
+
+
     g_app.toast_ms = 0;
 
     switch (k)

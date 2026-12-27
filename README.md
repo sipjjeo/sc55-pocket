@@ -1,4 +1,4 @@
-# 🎹 SC-55 POCKET · v3.4.7
+# 🎹 SC-55 POCKET · v3.4.8
 
 ### A real Roland SC-55 Sound Canvas, living inside a CardputerZero.
 
@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-3.4.7-ff9e20?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-3.4.8-ff9e20?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-CardputerZero-1f2328?style=flat-square">
   <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-blue?style=flat-square">
   <img alt="engine" src="https://img.shields.io/badge/engine-Nuked--SC55_native-9b5de5?style=flat-square">
@@ -44,7 +44,7 @@ The pitch: **the SC-55 panel and its LCD are reproduced pixel-for-pixel**, while
 **byte-exact at 32000 Hz with zero resampling**. A 352 MB handheld plays DOS-era game soundtracks
 through the same sample ROMs and the same resonant filter model as the 1991 rack unit.
 
-| | Old v2 (H8 emulation) | **v3.4.7 (native engine)** |
+| | Old v2 (H8 emulation) | **v3.4.8 (native engine)** |
 |---|---|---|
 | Core | `nukeykt/Nuked-SC55`: 68k MCU + PCM cycle-accurate emulation | Header-only **`sc55::NativeSynth`** from the fork (upstream dropped the H8 emulation) |
 | Sample rate | 66207 Hz → downsample to 44100/48000 | **Fixed 32000 Hz**, straight out, no resampler in the path |
@@ -128,8 +128,16 @@ Shift-JIS/GBK → UTF-8, with the bundled 5 000-glyph set. Long names marquee th
 **12 · Rescan rescans *where you are*.**
 `R` used to re-walk only the library root, so dropping new files into a shared folder did nothing until
 a restart — and, once the root was empty, pressing `R` also flushed the 358-track fallback list out of
-memory. 3.4.7 rebuilds the list from the directory you are actually standing in, keeps the cursor
+memory. 3.4.8 rebuilds the list from the directory you are actually standing in, keeps the cursor
 sane, and only falls back to `/usr/share/APPLaunch/share/midi` when the library root is genuinely empty.
+
+**13 · The screen is only touched where it actually changed.**
+The panel is single-buffered (`virtual_size` is exactly 320×170 — there is no second page to flip to),
+so a 50 fps full-frame `memcpy` tears on every frame, and any other process drawing on the same fb
+(launcher status widget, desktop clock) shows up as a flash. 3.4.8 keeps a shadow copy of what is on the
+glass, pushes only the rows that differ — measured on the device: **0 rows/s when idle, ~33 rows/s while
+playing, 8 500 before** — and a 120 ms watchdog compares a few points against that shadow: if anything
+foreign appears, the frame is re-pushed immediately. `SC55_FBSTATS=1` prints the counters.
 
 ---
 
@@ -168,9 +176,9 @@ and **DIAG** (engine throughput, buffer occupancy, xrun counter, FPS) — press 
 ## 📦 Install
 
 ```bash
-curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.7_arm64.deb
-scp sc55-pocket_3.4.7_arm64.deb daxiong@cardputerzero:/tmp/
-ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.8_arm64.deb
+scp sc55-pocket_3.4.8_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.8_arm64.deb'
 ```
 
 `SC55 Pocket` then shows up in APPLaunch. Entry:
@@ -262,8 +270,11 @@ cannot break playback.
 
 | Key | Action |
 |---|---|
-| `TAB` | Next page: PANEL → PLAY → EQ → DAC → DIAG |
-| `fn+L` / `fn+M` | Previous / next page (same as TAB, backwards too) |
+| `TAB` / `M` | Next page: PANEL → PLAY → EQ → DAC → DIAG |
+| `N` / `fn+L` | Previous page (no `fn` needed on the plain `N`) |
+| `W` `A` `S` `D` | Up / left / down / right — works on every page, **no `fn`** |
+| `Q` | Play / pause (same as `fn+Q`) |
+| `Z` / `E` | Previous / next track (folders skipped) |
 | `F` | Full-screen real panel (LCD page) — press again to go back |
 | `C` | Cycle LCD colour themes (AMBER → … → NEON PINK) |
 | `I` | Toggle UI language (中 / EN) |
@@ -280,7 +291,7 @@ cannot break playback.
 
 | Key | Action |
 |---|---|
-| `↑` `↓` | Move the selection (auto-scrolls past the 7th row) |
+| `↑` `↓` or `W` `S` | Move the selection (auto-scrolls past the 7th row) |
 | `Enter` | On a folder: enter it · on a track: load and play |
 | `..` entry | Go up one level (the first row of any sub-folder) |
 | `Esc` | Short: up one level · at the root: back to PANEL |
@@ -333,7 +344,7 @@ make -j4
 
 # aarch64 cross build (zig — no arm64 toolchain, no SDL/ALSA headers needed)
 make TARGET=zig -j4                        # -> build/arm64/sc55-pocket (~1.8 MB stripped)
-VER=3.4.7 bash scripts/package-deb.sh      # -> dist/sc55-pocket_3.4.7_arm64.deb
+VER=3.4.8 bash scripts/package-deb.sh      # -> dist/sc55-pocket_3.4.8_arm64.deb
 
 # self-test / sweep
 ./build/host/sc55-pocket --rom roms --no-audio --accept
@@ -365,19 +376,27 @@ scripts/             packaging, cover generation, demo MIDI
 
 | Item | Result |
 |---|---|
-| Install | `dpkg -l` → `ii sc55-pocket 3.4.7 arm64` |
+| Install | `dpkg -l` → `ii sc55-pocket 3.4.8 arm64` |
 | Engine boot | romset `AUTO` → v1.21 recognised, cache generated, instant next launch |
 | Throughput | `--bench` 772 k frames/s (≈24× realtime), idle CPU < 5 % |
 | Playback | ~50 % of one core, RSS 22 MB, ALSA `pulse` 32000 Hz / 24 bit, **0 xruns** |
 | Audio check | `--sweep` (2 s window) demo: `peak=2286 frames=64000` → not silent |
 | LCD | matches the physical SC-55 panel: PART / INSTRUMENT / LEVEL / PAN / REVERB / CHORUS / K SHIFT / MIDI CH + 1–16 meters |
 | Folder browse | 7-folder / 248-track Roland library listed with directories first, `DIR ~` footer, `Enter`/`Esc` round-trip, `..` entry |
-| Host accept | `--accept` 29 PASS, only A03 FAIL (host has no ES8389 codec) — incl. **A27 dir browse** (enter / `..` / back to root) |
+| Flicker / fb traffic | `SC55_FBSTATS=1` on the device: idle **0 rows/s**, playback **~33 rows/s** (was 8 500), view switch one burst then 0, `foreign=0` |
+| No-`fn` keys | on-device virtual-keyboard test: `W`/`S` move the list, `M`/`N` switch pages, mapping pinned by **A28** |
+| Host accept | `--accept` 30 PASS, only A03 FAIL (host has no ES8389 codec) — incl. **A27 dir browse** and **A28 keys without fn** |
 
 ---
 
 ## 📝 Changelog
 
+- **3.4.8** — **no more flicker**: the screen is no longer rewritten 50 times a second; only the rows
+  that actually changed are pushed (idle = zero writes, playback ≈ 33 rows/s instead of 8 500), and a
+  120 ms watchdog repaints the frame if anything else (launcher widget, desktop clock) draws over it.
+  **Direction keys no longer need `fn`**: `W A S D` = up/left/down/right everywhere, `N` / `M` = previous /
+  next page, `Q` = play/pause, `Z` / `E` = previous / next track. `SC55_AUTOPLAY=1` now dives into the
+  first folder that actually contains tracks. New self-test **A28** pins the whole no-fn layer.
 - **3.4.7** — **folder browsing**: playlist shows directories first, `Enter` descends, `..` / `Esc`
   goes back up, footer shows the current directory; `R` rescans the folder you are in; library root is
   `~/sc55-midi` with the old search path as fallback only; self-test **A27** covers the whole navigation.
@@ -431,6 +450,10 @@ scripts/             packaging, cover generation, demo MIDI
 - **采样率不将就**：固定 32000 Hz，`S32_LE → S24_3LE → S16_LE`、`32000 → 48000 → 44100`、
   `hw: → plughw: → default → pulse` 逐级回退，实机落在 `pulse / 32000 / 24bit`，**欠载 0**。
 - **拉取式渲染 + 16k 环形缓冲**：引擎被拉才出帧，音频线程阻塞等数据，UI 线程通过无锁 FIFO 发 MIDI。
+- **只刷真正变化的行**（3.4.8）：面板是单缓冲（`virtual_size` 就是 320×170，没有第二页可翻），
+  50 fps 整屏 `memcpy` 每帧都在撕裂，别的进程（启动器挂件、桌面时钟）往同一块 fb 上一画就是一闪。
+  现在留一份"屏上内容"的影子，只推不一样的行——实机实测**静止 0 行/秒、播放约 33 行/秒（原先 8500）**，
+  再每 120 ms 抽查几个点，发现被外部盖住就立刻整屏重推。`SC55_FBSTATS=1` 可看计数。
 - **一个 .deb 916 KB**：无 SDL、无 ALSA 头文件（`dlopen`）、zig 交叉编译，依赖只有 `libc6 + libasound2`。
 - **曲名取自 SMF 内部 meta 0x03**，Shift-JIS / GBK 自动转 UTF-8，内置约 5 千字字形。
 - **自己看住背光**：桌面空闲屏保会把 `brightness` 写 0（于是"用着用着黑屏、声音还在"），
@@ -451,9 +474,9 @@ scripts/             packaging, cover generation, demo MIDI
 ## 装到机器上
 
 ```bash
-curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.7_arm64.deb
-scp sc55-pocket_3.4.7_arm64.deb daxiong@cardputerzero:/tmp/
-ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.8_arm64.deb
+scp sc55-pocket_3.4.8_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.8_arm64.deb'
 ```
 
 装完 APPLaunch 里出现 **SC55 Pocket**。ROM（版权，需自备 v1.21 套件）放进
@@ -491,8 +514,11 @@ ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
 
 | 键 | 作用 |
 |---|---|
-| `TAB` | 下一页：PANEL → PLAY → EQ → DAC → DIAG |
-| `fn+L` / `fn+M` | 上一页 / 下一页 |
+| `TAB` / `M` | 下一页：PANEL → PLAY → EQ → DAC → DIAG |
+| `N` / `fn+L` | 上一页（直接按 `N`，不用 fn） |
+| `W` `A` `S` `D` | 上 / 左 / 下 / 右，**任何页面都不用按 fn** |
+| `Q` | 播放 / 暂停（等同 `fn+Q`） |
+| `Z` / `E` | 上一首 / 下一首（自动跳过目录） |
 | `F` | 全屏真机面板（再按回面板） |
 | `C` | 循环液晶配色主题 |
 | `I` | 中 / 英界面切换 |
@@ -509,7 +535,7 @@ ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
 
 | 键 | 作用 |
 |---|---|
-| `↑` `↓` | 选行（超过第 7 行自动滚动） |
+| `↑` `↓` 或 `W` `S` | 选行（超过第 7 行自动滚动） |
 | `Enter` | 目录：进入 · 文件：加载并播放 |
 | `..`（每个子目录的第一行） | 返回上一层 |
 | `Esc` | 退一层；已在库根则回 PANEL |
@@ -530,6 +556,10 @@ ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
 
 ## 版本要点
 
+- **3.4.8** **闪烁彻底消掉**：不再 50 fps 整屏重刷，只推真正变化的行（静止 = 0 次写，播放 ≈ 33 行/秒，
+  原先 8500 行/秒）；每 120 ms 抽查一次画面，被启动器挂件/桌面时钟盖住就立刻重推覆盖。
+  **方向键不用再按 `fn`**：`W A S D` = 上左下右，`N` / `M` = 上一页 / 下一页，`Q` = 播放暂停，
+  `Z` / `E` = 上一首 / 下一首；`SC55_AUTOPLAY=1` 会自动下潜到第一个有曲子的目录播放；自测新增 **A28**
 - **3.4.7** **目录浏览**：列表目录在前、`Enter` 进入、`..` / `Esc` 退一层、页脚显示当前目录；
   `R` 重扫当前所在目录；曲库根固定为 `~/sc55-midi`，旧路径只作空库兜底；自测新增 **A27** 覆盖整条导航链；
   `fn+W` / `fn+E` 上一首/下一首**自动跳过目录**；README 新增「曲库怎么管」与按页面快捷键表
