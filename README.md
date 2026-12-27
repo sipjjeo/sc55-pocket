@@ -197,48 +197,130 @@ CM-300 sets are rejected. Without ROMs the app still starts and browses, status 
 The decoded ROM cache (`sc55-native.sdata`) lives in `/tmp/sc55-native-cache` (`SC55_CACHE_DIR` to move it)
 and makes the next launch instant.
 
-### 🎵 Music
+### 🎵 Managing the MIDI library
 
-The library root is **`~/sc55-midi`** (created on first start, `--midi-dir` overrides it). Its subfolders
-become playlist directories, so you can keep a whole collection with its original tree:
+**Where it lives.** The library root is **`~/sc55-midi`** (created on first start; `--midi-dir` or
+`SC55_MIDI_DIR` overrides it). Every sub-folder becomes a folder entry in the PLAY list, so a collection
+keeps its original tree instead of being flattened:
 
-```bash
-# replace the whole library with a Roland set kept on your PC (folders are preserved)
-tar -czf roland.tgz -C "/path/to/Roland" .
-scp roland.tgz daxiong@cardputerzero:/tmp/
-ssh daxiong@cardputerzero 'mkdir -p ~/sc55-midi && tar -xzf /tmp/roland.tgz -C ~/sc55-midi'
+```
+~/sc55-midi/
+├── Cakewalk/          ← enter it, you get its .mid files
+│   ├── BASSOMANIA.mid
+│   └── Downtown.mid
+├── GS_SONGS/
+├── SC-8850/
+└── favorites/         ← reserved: the favourites list lives here
 ```
 
-`R` rescans the folder you are currently in (no restart, no cursor reset). `.mid` and `.kar` are picked
-up, everything else in the tree is ignored, and folders named `favorites` directly under the root are
-reserved for the favourites list. Older locations (`~/Music`, `/usr/share/APPLaunch/share/midi`,
-`./midi`) are only used as a fallback when the library root is empty. A demo `demo-gs.mid` ships in the
-package, and `SC55_AUTOPLAY=1` starts playback immediately.
+**Add a few files** (no restart, no config edit):
+
+```bash
+scp my-song.mid daxiong@cardputerzero:~/sc55-midi/
+#   then in PLAY: R (rescan the folder you are in) — the file appears
+```
+
+**Add or replace a whole collection, folders preserved:**
+
+```bash
+# on your PC — pack the folder you want as the new library
+tar -czf roland.tgz -C "/path/to/Roland" .
+scp roland.tgz daxiong@cardputerzero:/tmp/
+# on the device — park the old library, unpack the new one
+ssh daxiong@cardputerzero \
+  'mv ~/sc55-midi ~/sc55-midi.old && mkdir -p ~/sc55-midi && tar -xzf /tmp/roland.tgz -C ~/sc55-midi'
+```
+
+Then press `R` in the PLAY page. `mv` instead of `rm` keeps a one-command rollback
+(`mv ~/sc55-midi.old ~/sc55-midi`). The bundled 358-track fallback that used to live in
+`/usr/share/APPLaunch/share/midi` is untouched by all of this: it is only scanned when `~/sc55-midi` is
+empty.
+
+**Delete**: just remove the file/folder (`rm`), press `R`. Folders are never played, so a stale folder
+cannot break playback.
+
+**What gets listed**
+
+| Rule | Detail |
+|---|---|
+| Recognised files | `.mid` and `.kar`. Everything else in the tree is ignored (no covers, no lyrics, no junk) |
+| Depth | One folder level at a time — `Enter` walks in, `..` / `Esc` walks out. No limit on nesting |
+| Order | Folders first (amber, trailing `/`), then files, both alphabetical |
+| Cap | 512 entries per folder view (folders + `..` included) |
+| Titles | Read **from inside the file** — SMF `meta 0x03`, Shift-JIS / GBK → UTF-8. `000_01a.MID` still displays as *"Piano Sonata No.14"*. A file without a meta title falls back to its filename |
+| Favourites | `favorites` directly under the root is reserved. `B` adds/removes the highlighted track, `V` filters the list down to favourites |
+| Long names | Marquee-scroll in the row, never truncated mid-glyph |
+
+> Long file names are fine, long *folder* names are shortened in the header, but the footer always shows
+> the real path (`DIR ~/SC88pro demo`).
 
 ---
 
 ## ⌨️ Keys
 
+### Anywhere (global)
+
 | Key | Action |
 |---|---|
-| `TAB` | PANEL / PLAY / EQ / DAC / DIAG |
-| `↑ ↓ ← →` | Move cursor; on PANEL left/right edit the parameter and send MIDI live |
-| `Enter` | PLAY: enter a folder / load a track; elsewhere: toggle |
-| `Space` | PANEL: GS Reset · PLAY: play/pause |
-| `M` / `L` | PLAY: loop mode |
-| `P` | EQ: next preset · PLAY: sequential / shuffle |
-| `X` | PLAY: auto-advance on/off |
-| `V` | PLAY: favourites only |
-| `B` / `fn+B` | Add / remove current track from favourites |
-| `R` | Rescan the folder you are browsing |
-| `+/−` | Volume (or fine-tune current item) |
-| `fn+U` / `fn+I` | Backlight +10 / −10 % (15–100, persisted) |
-| `fn+Q` / `fn+W` / `fn+E` | Play-pause / previous / next |
-| `fn+A` | Mute |
-| `fn+S` / `fn+D` | Volume down / up |
-| `fn+K` / `fn+N` | HOME / END |
-| `fn+L` / `fn+M` | PAGE UP / PAGE DOWN |
-| `Esc` | PLAY: up one folder · Short: back to PANEL · **long (0.8 s): quit** |
+| `TAB` | Next page: PANEL → PLAY → EQ → DAC → DIAG |
+| `fn+L` / `fn+M` | Previous / next page (same as TAB, backwards too) |
+| `F` | Full-screen real panel (LCD page) — press again to go back |
+| `C` | Cycle LCD colour themes (AMBER → … → NEON PINK) |
+| `I` | Toggle UI language (中 / EN) |
+| `G` | GM Reset — put the engine back to the GM1 baseline |
+| `fn+S` / `fn+D` | Volume − / + (5 % steps, OSD) |
+| `fn+A` | Mute / unmute the output |
+| `fn+U` / `fn+I` | Backlight +10 / −10 % (15–100 %, persisted) |
+| `fn+Q` | Play / pause the current track (works on every page) |
+| `fn+W` / `fn+E` | Previous / next **track** (folders are skipped) |
+| `fn+K` / `fn+N` | Jump to start / jump to the last 2 s |
+| `Esc` | Leave the current page; on PANEL, **long press (0.8 s) quits** |
+
+### PLAY (the browser)
+
+| Key | Action |
+|---|---|
+| `↑` `↓` | Move the selection (auto-scrolls past the 7th row) |
+| `Enter` | On a folder: enter it · on a track: load and play |
+| `..` entry | Go up one level (the first row of any sub-folder) |
+| `Esc` | Short: up one level · at the root: back to PANEL |
+| `Space` | Play / pause |
+| `←` `→` | Seek −3 s / +3 s |
+| `1` … `9` | Mute / unmute channel 1–9 of the playing file |
+| `P` | Sequential `SEQ` ⇄ shuffle `SHUF` |
+| `X` | Auto-advance `AUTO` ⇄ stop-at-end `HOLD` |
+| `L` | Loop `LOOP` ⇄ `ONCE` |
+| `B` | Add / remove the highlighted track from favourites (`fn+B` too) |
+| `V` | Show the whole list ⇄ favourites only |
+| `R` | **Rescan the folder you are currently in** (no restart) |
+| `+` / `−` | Speed 50–200 % in 5 % steps (pitch follows tempo, GS style) |
+
+### PANEL / LCD
+
+| Key | Action |
+|---|---|
+| `↑` `↓` | Select one of the 8 parameter keys on the right |
+| `←` `→` | Edit the selected parameter (sends the GS SysEx live) |
+| `Enter` | Same as `→` on the selected key |
+| `Space` | GS Reset |
+| `+` / `−` | Volume ±5 % |
+| `L` | Cycle the 8 LCD pages |
+| `←` `→` on LCD | Pan the 741×268 image (1:1 mode) |
+
+### EQ / DAC / DIAG
+
+| Key | Action |
+|---|---|
+| EQ `←` `→` | Pick the band (31 Hz … 16 kHz) |
+| EQ `↑` `↓` | ±0.5 dB (range ±12 dB) |
+| EQ `P` | Next preset |
+| EQ `Enter` / `S` | EQ on ⇄ bypass |
+| DAC `↑` `↓` | Pick the parameter row |
+| DAC `←` `→` / `Enter` | Change it (depth, dither, limiter, DC, de-emphasis, width, mono, gain, mute, volume) |
+| DAC `+` / `−` | Volume ±5 % |
+
+> The built-in `--help` / `PUBLISH.md` list the same map; `fn+` combinations are the ones printed on the
+> CardputerZero keyboard silkscreen, so nothing has to be memorised twice.
 
 ---
 
@@ -299,6 +381,8 @@ scripts/             packaging, cover generation, demo MIDI
 - **3.4.7** — **folder browsing**: playlist shows directories first, `Enter` descends, `..` / `Esc`
   goes back up, footer shows the current directory; `R` rescans the folder you are in; library root is
   `~/sc55-midi` with the old search path as fallback only; self-test **A27** covers the whole navigation.
+  `fn+W` / `fn+E` now **skip folders** instead of stalling on them; README gained a full
+  *Managing the MIDI library* chapter and a per-page keymap.
 - **3.4.6** — LCD page footer follows the UI language (no more mixed Chinese in English mode).
 - **3.4.5** — panel LCD window can never blank out (calibration no longer gates rendering), standby glass,
   panel window pinned to the real machine panel, `SC55_NOINK` debug switch.
@@ -377,10 +461,78 @@ ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
 （`Enter` 进目录、`Esc` 退一层、`R` 重扫当前目录）。整库替换：`tar -czf x.tgz -C <本地Roland目录> .` 上传后
 `tar -xzf x.tgz -C ~/sc55-midi` 即可，目录结构原样保留。
 
+## 曲库怎么管（MIDI）
+
+**库在哪**：`~/sc55-midi`（首次启动自动创建，`--midi-dir` 或 `SC55_MIDI_DIR` 可改）。它的**每个子目录**就是 PLAY 列表里的一个文件夹，所以整套收藏的目录结构原样保留：
+
+```
+~/sc55-midi/
+├── Cakewalk/          ← 进去就是这个目录里的 .mid
+├── GS_SONGS/
+├── SC-8850/
+└── favorites/         ← 保留名：收藏列表
+```
+
+| 想做的事 | 做法 |
+|---|---|
+| 加几首 | `scp 曲子.mid daxiong@cardputerzero:~/sc55-midi/` → PLAY 页按 `R`，几秒内出现 |
+| 加/换整套（保留子目录） | 电脑上 `tar -czf roland.tgz -C "<本地目录>" .` → 传到 `/tmp` → 设备上 `mv ~/sc55-midi ~/sc55-midi.old && mkdir -p ~/sc55-midi && tar -xzf /tmp/roland.tgz -C ~/sc55-midi`（用 `mv` 不用 `rm`，一条命令即可回滚） |
+| 删几首 | `rm` 掉文件或整个目录，回 PLAY 按 `R`；目录永远不会被当成曲子播 |
+| 整理成分目录 | 随便建子目录，几层都行，`Enter` 一层层进、`..` 或 `Esc` 退 |
+| 只放爱听的 | 选中曲目按 `B` 加入 `favorites`，按 `V` 只看收藏 |
+| 曲子名不对 | 列表显示的是 **SMF `meta 0x03` 内部曲名**（Shift-JIS / GBK → UTF-8），与文件名无关；文件里没写曲名才回退文件名 |
+| 排序与上限 | 目录在前（琥珀色、带 `/`）、文件在后，各自按字母序；单个目录视图最多 512 条（含目录与 `..`） |
+| 认哪些文件 | 只认 `.mid` 与 `.kar`，同目录里的封面、歌词、说明文件一律忽略 |
+| 旧的 358 首哪去了 | 仍在 `/usr/share/APPLaunch/share/midi`，只有在 `~/sc55-midi` 为空时才会被扫到 |
+
+## 快捷键（按页面）
+
+**全局（任何页面）**
+
+| 键 | 作用 |
+|---|---|
+| `TAB` | 下一页：PANEL → PLAY → EQ → DAC → DIAG |
+| `fn+L` / `fn+M` | 上一页 / 下一页 |
+| `F` | 全屏真机面板（再按回面板） |
+| `C` | 循环液晶配色主题 |
+| `I` | 中 / 英界面切换 |
+| `G` | GM Reset（把引擎拉回 GM1 基线） |
+| `fn+S` / `fn+D` | 音量 − / +（5 %，带 OSD） |
+| `fn+A` | 输出静音 |
+| `fn+U` / `fn+I` | 背光 +10 / −10 %（15–100 %，持久化） |
+| `fn+Q` | 播放 / 暂停当前曲（任何页面） |
+| `fn+W` / `fn+E` | 上一首 / 下一首（**自动跳过目录**） |
+| `fn+K` / `fn+N` | 回到开头 / 跳到结尾前 2 秒 |
+| `Esc` | 离开当前页；在 PANEL **长按 0.8 秒退出** |
+
+**PLAY（曲库浏览）**
+
+| 键 | 作用 |
+|---|---|
+| `↑` `↓` | 选行（超过第 7 行自动滚动） |
+| `Enter` | 目录：进入 · 文件：加载并播放 |
+| `..`（每个子目录的第一行） | 返回上一层 |
+| `Esc` | 退一层；已在库根则回 PANEL |
+| `Space` | 播放 / 暂停 |
+| `←` `→` | 后退 / 前进 3 秒 |
+| `1` … `9` | 静音 / 取消静音第 1–9 通道 |
+| `P` | 顺序 `SEQ` ⇄ 乱序 `SHUF` |
+| `X` | 续播 `AUTO` ⇄ 放完停 `HOLD` |
+| `L` | 循环 `LOOP` ⇄ 单次 `ONCE` |
+| `B` | 收藏 / 取消收藏当前行（`fn+B` 同效） |
+| `V` | 全列表 ⇄ 只看收藏 |
+| `R` | **重扫当前所在目录**（不用重启） |
+| `+` / `−` | 速度 50–200 %（5 % 一档，音高随速度） |
+
+**PANEL / LCD**：`↑` `↓` 选右侧 8 组参数键、`←` `→` 实时改并下发 GS SysEx、`Enter` 等同 `→`、`Space` GS Reset、`+` `−` 音量、`L` 切换 8 页液晶、LCD 页 `←` `→` 平移 741×268 画面。
+**EQ**：`←` `→` 选频段、`↑` `↓` ±0.5 dB（±12 dB）、`P` 换预设、`Enter`/`S` 直通开关。
+**DAC**：`↑` `↓` 选参数行、`←` `→` 或 `Enter` 改值（位深 / 抖动 / 限幅 / DC / 去加重 / 宽度 / 单声道 / 增益 / 静音 / 音量）。
+
 ## 版本要点
 
 - **3.4.7** **目录浏览**：列表目录在前、`Enter` 进入、`..` / `Esc` 退一层、页脚显示当前目录；
-  `R` 重扫当前所在目录；曲库根固定为 `~/sc55-midi`，旧路径只作空库兜底；自测新增 **A27** 覆盖整条导航链
+  `R` 重扫当前所在目录；曲库根固定为 `~/sc55-midi`，旧路径只作空库兜底；自测新增 **A27** 覆盖整条导航链；
+  `fn+W` / `fn+E` 上一首/下一首**自动跳过目录**；README 新增「曲库怎么管」与按页面快捷键表
 - **3.4.6** 液晶全屏页底部提示跟随界面语言（英文界面不再混中文）
 - **3.4.5** 主面板液晶窗永不空白（标定不再当闸门）、待机玻璃、面板窗恒为真机面板
 - **3.4.4** 背光守护（修"自动黑屏但还在放"）、`fn+U` / `fn+I` 调亮度

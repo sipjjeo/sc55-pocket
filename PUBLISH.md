@@ -63,7 +63,7 @@ python3 ~/.doubao/agent_mode/workspace/.user_skills/cardputer-zero-app/scripts/p
 | 项目 | 链接 / 结果 |
 |---|---|
 | GitHub 仓库 | https://github.com/sipjjeo/sc55-pocket |
-| Release v3.4.7 | https://github.com/sipjjeo/sc55-pocket/releases/tag/v3.4.7 （deb 942,610 B / sha256 `6c94f83a…215b`；附 `SC55-CZ.mp4` 实机演示 12.3 MB） |
+| Release v3.4.7 | https://github.com/sipjjeo/sc55-pocket/releases/tag/v3.4.7 （deb 945,314 B / sha256 `87885820…c667`；附 `SC55-CZ.mp4` 实机演示 12.3 MB） |
 | 实机演示视频 | `docs/demo/SC55-CZ.mp4`（仓库内可在线播放） |
 | Store 提交 | PR https://github.com/CardputerZero/packages/pull/1984 （head `sipjjeo:publish/sc55-pocket-3.4.7-1798299058`） |
 | CI 校验 | `validate` → **success**（Package Validation Passed） |

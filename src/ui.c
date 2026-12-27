@@ -1734,9 +1734,17 @@ static void track_step(int dir)
 {
     if (g_app.nlist <= 0) { toast("NO TRACK"); return; }
     int i = g_app.cur ? g_app.cur_idx : g_app.list_sel;
-    i += dir;
-    if (i < 0) i = g_app.nlist - 1;
-    if (i >= g_app.nlist) i = 0;
+    /* 目录浏览后列表里混着目录和 ".."，上一首/下一首必须跳过它们，
+       否则 fn+W / fn+E 会停在文件夹上什么也不放 */
+    int guard = 0;
+    do
+    {
+        i += dir;
+        if (i < 0) i = g_app.nlist - 1;
+        if (i >= g_app.nlist) i = 0;
+        guard++;
+    } while (playlist_is_dir(i) && guard <= g_app.nlist);
+    if (playlist_is_dir(i)) { toast("NO TRACK"); return; }
     g_app.list_sel = i;
     playlist_open(i);
     g_app.view = g_app.view == V_LCD ? V_LCD : g_app.view;
