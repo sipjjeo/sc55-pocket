@@ -199,8 +199,8 @@ and makes the next launch instant.
 
 ### 🎵 Managing the MIDI library
 
-**Where it lives.** The library root is **`~/sc55-midi`** (created on first start; `--midi-dir` or
-`SC55_MIDI_DIR` overrides it). Every sub-folder becomes a folder entry in the PLAY list, so a collection
+**Where it lives.** The library root is **`~/sc55-midi`** (created on first start; `--midi-dir DIR`
+overrides it). Every sub-folder becomes a folder entry in the PLAY list, so a collection
 keeps its original tree instead of being flattened:
 
 ```
@@ -463,7 +463,7 @@ ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.7_arm64.deb'
 
 ## 曲库怎么管（MIDI）
 
-**库在哪**：`~/sc55-midi`（首次启动自动创建，`--midi-dir` 或 `SC55_MIDI_DIR` 可改）。它的**每个子目录**就是 PLAY 列表里的一个文件夹，所以整套收藏的目录结构原样保留：
+**库在哪**：`~/sc55-midi`（首次启动自动创建，`--midi-dir DIR` 可改）。它的**每个子目录**就是 PLAY 列表里的一个文件夹，所以整套收藏的目录结构原样保留：
 
 ```
 ~/sc55-midi/
