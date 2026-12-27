@@ -1,4 +1,4 @@
-# 🎹 SC-55 POCKET · v3.4.8
+# 🎹 SC-55 POCKET · v3.4.9
 
 ### A real Roland SC-55 Sound Canvas, living inside a CardputerZero.
 
@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-3.4.8-ff9e20?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-3.4.9-ff9e20?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-CardputerZero-1f2328?style=flat-square">
   <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-blue?style=flat-square">
   <img alt="engine" src="https://img.shields.io/badge/engine-Nuked--SC55_native-9b5de5?style=flat-square">
@@ -44,7 +44,7 @@ The pitch: **the SC-55 panel and its LCD are reproduced pixel-for-pixel**, while
 **byte-exact at 32000 Hz with zero resampling**. A 352 MB handheld plays DOS-era game soundtracks
 through the same sample ROMs and the same resonant filter model as the 1991 rack unit.
 
-| | Old v2 (H8 emulation) | **v3.4.8 (native engine)** |
+| | Old v2 (H8 emulation) | **v3.4.9 (native engine)** |
 |---|---|---|
 | Core | `nukeykt/Nuked-SC55`: 68k MCU + PCM cycle-accurate emulation | Header-only **`sc55::NativeSynth`** from the fork (upstream dropped the H8 emulation) |
 | Sample rate | 66207 Hz → downsample to 44100/48000 | **Fixed 32000 Hz**, straight out, no resampler in the path |
@@ -139,6 +139,18 @@ glass, pushes only the rows that differ — measured on the device: **0 rows/s w
 playing, 8 500 before** — and a 120 ms watchdog compares a few points against that shadow: if anything
 foreign appears, the frame is re-pushed immediately. `SC55_FBSTATS=1` prints the counters.
 
+**14 · A key has exactly one identity.**
+The CardputerZero keyboard controller (TCA8418) does not send `fn` — it *translates* it. `fn+A` leaves
+the controller as `KEY_MUTE`, `fn+S` as `KEY_VOLUMEDOWN`, `fn+W` as `KEY_PREVIOUSSONG`. So the moment the
+code put the directions on `W A S D`, every one of those keys had two meanings and the firmware silently
+picked one for you. The fix is a rule, not another mapping table: whichever code arrives from the same
+physical position **must** resolve to the same action, so `KEY_MUTE → A`, `KEY_VOLUMEDOWN → S`,
+`KEY_VOLUMEUP → D`, `KEY_PREVIOUSSONG → W`; and the genuinely ambiguous ones (`HOME` / `END`, sitting on
+top of `N`, which would hijack "next page") are dropped outright. Volume / mute / backlight moved to
+positions with no letters on them, and `H` prints the live map plus the last raw keycode, so a wrong guess
+can be diagnosed on the device instead of by reading code. `SC55_KEYMON=1` echoes every code the keyboard
+emits; `SC55_FNLEGACY=1` restores the old media behaviour.
+
 ---
 
 ## 🖼 Gallery
@@ -168,6 +180,12 @@ same audio thread as the engine, no extra latency stage.
 
 <img src="docs/screenshots/04-eq.png" alt="EQ view" width="800">
 
+**`H` — the keymap, on the device.** Press `H` anywhere: the overlay lists what is actually live on the
+page you are standing on, states the rule in one line (*holding `fn` no longer changes any key*), and
+prints the last raw keycode (`code=35 -> 53`) so a keycap mismatch can be diagnosed without a PC.
+
+<img src="docs/screenshots/05-help.png" alt="Key help overlay" width="800">
+
 Plus **DAC** (rate / depth / dither / limiter / DC / de-emphasis / width / oversampling + signal chain)
 and **DIAG** (engine throughput, buffer occupancy, xrun counter, FPS) — press `TAB`.
 
@@ -176,9 +194,9 @@ and **DIAG** (engine throughput, buffer occupancy, xrun counter, FPS) — press 
 ## 📦 Install
 
 ```bash
-curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.8_arm64.deb
-scp sc55-pocket_3.4.8_arm64.deb daxiong@cardputerzero:/tmp/
-ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.8_arm64.deb'
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.9_arm64.deb
+scp sc55-pocket_3.4.9_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.9_arm64.deb'
 ```
 
 `SC55 Pocket` then shows up in APPLaunch. Entry:
@@ -264,76 +282,87 @@ cannot break playback.
 
 ---
 
-## ⌨️ Keys
+## ⌨️ Keys — one key, one job
+
+3.4.8 put the direction keys on `W A S D`, but the CardputerZero keyboard firmware already turns
+`fn+A/S/D/W` into mute / vol− / vol+ / prev-track. So one physical key had **two identities**:
+hold `fn` by habit to change the volume and the cursor jumped, try to move the cursor and the volume
+changed. 3.4.9 kills that class of bug with one rule:
+
+> **Holding `fn` no longer changes what any key means. Every key does exactly one thing.**
+
+Volume, mute and backlight moved to their own keys, the language toggle left `I` (that position is
+`fn+I` = brightness), the loop / LCD-page key moved from `L` (that position is `fn+L` = page up) to
+`O`, and `fn+K` / `fn+N` (home / end, sitting on top of `N`) are ignored on purpose.
 
 ### Anywhere (global)
 
 | Key | Action |
 |---|---|
-| `TAB` / `M` | Next page: PANEL → PLAY → EQ → DAC → DIAG |
-| `N` / `fn+L` | Previous page (no `fn` needed on the plain `N`) |
-| `W` `A` `S` `D` | Up / left / down / right — works on every page, **no `fn`** |
-| `Q` | Play / pause (same as `fn+Q`) |
+| `W` `A` `S` `D` | Up / left / down / right — every page, **no `fn`** |
+| `Q` | Play / pause |
 | `Z` / `E` | Previous / next track (folders skipped) |
-| `F` | Full-screen real panel (LCD page) — press again to go back |
+| `N` / `M` / `TAB` | Previous / next page: PANEL → PLAY → EQ → DAC → DIAG |
+| `,` / `.` | Volume − / + (5 % steps, OSD) |
+| `/` | Mute / unmute the output |
+| `F` | Full-screen real panel (press again to go back) |
 | `C` | Cycle LCD colour themes (AMBER → … → NEON PINK) |
-| `I` | Toggle UI language (中 / EN) |
-| `G` | GM Reset — put the engine back to the GM1 baseline |
-| `fn+S` / `fn+D` | Volume − / + (5 % steps, OSD) |
-| `fn+A` | Mute / unmute the output |
+| `Y` | Toggle UI language (中 / EN) |
+| `G` | GM Reset — back to the GM1 baseline |
+| `H` | **Key help overlay**: what is live on this page + the last keycode, so you never guess |
 | `fn+U` / `fn+I` | Backlight +10 / −10 % (15–100 %, persisted) |
-| `fn+Q` | Play / pause the current track (works on every page) |
-| `fn+W` / `fn+E` | Previous / next **track** (folders are skipped) |
-| `fn+K` / `fn+N` | Jump to start / jump to the last 2 s |
-| `Esc` | Leave the current page; on PANEL, **long press (0.8 s) quits** |
+| `Esc` | Leave the page; on PANEL **long press (0.8 s) quits** |
+
+`fn` combinations still exist in the firmware and the app simply agrees with them:
+`fn+A` = left, `fn+S` = down, `fn+D` = right, `fn+W` = up, `fn+Q` = play/pause, `fn+E` = next,
+`fn+L` = previous page, `fn+M` = next page. If you really want the old media behaviour back
+(volume / mute on `fn+S` `fn+D` `fn+A`), run with `SC55_FNLEGACY=1`.
 
 ### PLAY (the browser)
 
 | Key | Action |
 |---|---|
-| `↑` `↓` or `W` `S` | Move the selection (auto-scrolls past the 7th row) |
+| `W` `S` / `↑` `↓` | Move the selection (auto-scrolls past the 7th row) |
 | `Enter` | On a folder: enter it · on a track: load and play |
-| `..` entry | Go up one level (the first row of any sub-folder) |
+| `..` entry | Go up one level (first row of any sub-folder) |
 | `Esc` | Short: up one level · at the root: back to PANEL |
-| `Space` | Play / pause |
-| `←` `→` | Seek −3 s / +3 s |
+| `Space` / `Q` | Play / pause |
+| `A` `D` / `←` `→` | Seek −3 s / +3 s |
 | `1` … `9` | Mute / unmute channel 1–9 of the playing file |
+| `O` | Loop `LOOP` ⇄ `ONCE` |
 | `P` | Sequential `SEQ` ⇄ shuffle `SHUF` |
 | `X` | Auto-advance `AUTO` ⇄ stop-at-end `HOLD` |
-| `L` | Loop `LOOP` ⇄ `ONCE` |
-| `B` | Add / remove the highlighted track from favourites (`fn+B` too) |
-| `V` | Show the whole list ⇄ favourites only |
-| `R` | **Rescan the folder you are currently in** (no restart) |
-| `+` / `−` | Speed 50–200 % in 5 % steps (pitch follows tempo, GS style) |
+| `B` | Add / remove the highlighted track from favourites |
+| `V` | Whole list ⇄ favourites only |
+| `R` | **Rescan the folder you are standing in** (no restart) |
+| `+` / `−` | Speed 50–200 % in 5 % steps |
 
 ### PANEL / LCD
 
 | Key | Action |
 |---|---|
-| `↑` `↓` | Select one of the 8 parameter keys on the right |
-| `←` `→` | Edit the selected parameter (sends the GS SysEx live) |
-| `Enter` | Same as `→` on the selected key |
+| `W` `S` / `↑` `↓` | Select one of the 6 parameter rows (PART/LEVEL/PAN/REV/CHO/KEY) |
+| `A` `D` / `←` `→` | Edit the selected parameter (sends the GS SysEx live) |
+| `Enter` | Same as `→` |
 | `Space` | GS Reset |
 | `+` / `−` | Volume ±5 % |
-| `L` | Cycle the 8 LCD pages |
-| `←` `→` on LCD | Pan the 741×268 image (1:1 mode) |
+| `O` | Cycle the 8 LCD pages |
+| arrows on LCD | Pan the 741×268 picture (1:1 mode) |
 
 ### EQ / DAC / DIAG
 
 | Key | Action |
 |---|---|
-| EQ `←` `→` | Pick the band (31 Hz … 16 kHz) |
-| EQ `↑` `↓` | ±0.5 dB (range ±12 dB) |
+| EQ `A` `D` / `←` `→` | Pick the band (31 Hz … 16 kHz) |
+| EQ `W` `S` / `↑` `↓` | ±0.5 dB (range ±12 dB) |
 | EQ `P` | Next preset |
-| EQ `Enter` / `S` | EQ on ⇄ bypass |
-| DAC `↑` `↓` | Pick the parameter row |
-| DAC `←` `→` / `Enter` | Change it (depth, dither, limiter, DC, de-emphasis, width, mono, gain, mute, volume) |
+| EQ `Enter` | EQ on ⇄ bypass |
+| DAC `W` `S` | Pick the parameter row |
+| DAC `A` `D` / `Enter` | Change it (depth, dither, limiter, DC, de-emphasis, width, mono, gain, mute, volume) |
 | DAC `+` / `−` | Volume ±5 % |
 
-> The built-in `--help` / `PUBLISH.md` list the same map; `fn+` combinations are the ones printed on the
-> CardputerZero keyboard silkscreen, so nothing has to be memorised twice.
-
----
+Press `H` on any page to see the same map, filtered to the page you are on. `PUBLISH.md` keeps the
+release-by-release record; `--help` lists the command-line flags.
 
 ## 🔧 Build from source
 
@@ -344,7 +373,7 @@ make -j4
 
 # aarch64 cross build (zig — no arm64 toolchain, no SDL/ALSA headers needed)
 make TARGET=zig -j4                        # -> build/arm64/sc55-pocket (~1.8 MB stripped)
-VER=3.4.8 bash scripts/package-deb.sh      # -> dist/sc55-pocket_3.4.8_arm64.deb
+VER=3.4.9 bash scripts/package-deb.sh      # -> dist/sc55-pocket_3.4.9_arm64.deb
 
 # self-test / sweep
 ./build/host/sc55-pocket --rom roms --no-audio --accept
@@ -376,7 +405,7 @@ scripts/             packaging, cover generation, demo MIDI
 
 | Item | Result |
 |---|---|
-| Install | `dpkg -l` → `ii sc55-pocket 3.4.8 arm64` |
+| Install | `dpkg -l` → `ii sc55-pocket 3.4.9 arm64` |
 | Engine boot | romset `AUTO` → v1.21 recognised, cache generated, instant next launch |
 | Throughput | `--bench` 772 k frames/s (≈24× realtime), idle CPU < 5 % |
 | Playback | ~50 % of one core, RSS 22 MB, ALSA `pulse` 32000 Hz / 24 bit, **0 xruns** |
@@ -385,12 +414,21 @@ scripts/             packaging, cover generation, demo MIDI
 | Folder browse | 7-folder / 248-track Roland library listed with directories first, `DIR ~` footer, `Enter`/`Esc` round-trip, `..` entry |
 | Flicker / fb traffic | `SC55_FBSTATS=1` on the device: idle **0 rows/s**, playback **~33 rows/s** (was 8 500), view switch one burst then 0, `foreign=0` |
 | No-`fn` keys | on-device virtual-keyboard test: `W`/`S` move the list, `M`/`N` switch pages, mapping pinned by **A28** |
+| One key = one job | `SC55_KEYMON=1` on the device: `code 113 → 46 (A)` `114 → 24 (S)` `115 → 47 (D)` `165 → 45 (W)` `102/23/38 → 0` `53 → mute`; `fn+S` now moves the panel row instead of touching volume |
+| `H` help overlay | real hardware frame captured while the overlay was open (`docs/screenshots/05-help.png`), last-key line shows `code=35 -> 53` |
 | Host accept | `--accept` 30 PASS, only A03 FAIL (host has no ES8389 codec) — incl. **A27 dir browse** and **A28 keys without fn** |
 
 ---
 
 ## 📝 Changelog
 
+- **3.4.9** — **keys no longer collide**: `fn` no longer changes what a key means, so the direction keys
+  (`W A S D`) and the media keys the keyboard firmware emits no longer fight over the same physical key.
+  Concretely: `fn+A/S/D/W` = left/down/right/up (was mute/vol−/vol+/prev), volume moved to `,` `.` `−` `=`,
+  mute to `/`, language to `Y`, loop / LCD page to `O`, `fn+K` `fn+N` (home/end sitting on `N`) ignored.
+  New **`H` key-help overlay** — a per-page keymap plus the last raw keycode, on the device.
+  `SC55_KEYMON=1` prints every keycode the keyboard emits. Self-test **A28** now pins the whole rule
+  (media-code ↔ letter equivalence, dead keys, new keys, help overlay); `--accept` 30 PASS.
 - **3.4.8** — **no more flicker**: the screen is no longer rewritten 50 times a second; only the rows
   that actually changed are pushed (idle = zero writes, playback ≈ 33 rows/s instead of 8 500), and a
   120 ms watchdog repaints the frame if anything else (launcher widget, desktop clock) draws over it.
@@ -454,6 +492,13 @@ scripts/             packaging, cover generation, demo MIDI
   50 fps 整屏 `memcpy` 每帧都在撕裂，别的进程（启动器挂件、桌面时钟）往同一块 fb 上一画就是一闪。
   现在留一份"屏上内容"的影子，只推不一样的行——实机实测**静止 0 行/秒、播放约 33 行/秒（原先 8500）**，
   再每 120 ms 抽查几个点，发现被外部盖住就立刻整屏重推。`SC55_FBSTATS=1` 可看计数。
+- **一颗键一个身份**（3.4.9）：TCA8418 不会把 `fn` 发出来，它是**翻译**掉再发的——`fn+A` 出来是
+  `KEY_MUTE`、`fn+S` 是 `KEY_VOLUMEDOWN`、`fn+W` 是 `KEY_PREVIOUSSONG`。所以只要代码把方向放在
+  `W A S D` 上，这几颗键立刻就有了两个身份，选哪个由固件替你决定。修法不是再摊一张映射表，而是一条规则：
+  **同一个物理位置出来的任何码，必须解析成同一个动作**——`KEY_MUTE → A`、`KEY_VOLUMEDOWN → S`、
+  `KEY_VOLUMEUP → D`、`KEY_PREVIOUSSONG → W`；而位置压在 `N` 上、会把「下一页」抢走的 `HOME`/`END`
+  直接丢弃。音量/静音/亮度搬到没有印字母的位置，`H` 在现场打印当前页键表 + 上一颗键的 raw code，
+  猜错也能在机器上定位，不用读代码。`SC55_KEYMON=1` 打印键盘吐出的每个码，`SC55_FNLEGACY=1` 可回旧行为。
 - **一个 .deb 916 KB**：无 SDL、无 ALSA 头文件（`dlopen`）、zig 交叉编译，依赖只有 `libc6 + libasound2`。
 - **曲名取自 SMF 内部 meta 0x03**，Shift-JIS / GBK 自动转 UTF-8，内置约 5 千字字形。
 - **自己看住背光**：桌面空闲屏保会把 `brightness` 写 0（于是"用着用着黑屏、声音还在"），
@@ -474,9 +519,9 @@ scripts/             packaging, cover generation, demo MIDI
 ## 装到机器上
 
 ```bash
-curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.8_arm64.deb
-scp sc55-pocket_3.4.8_arm64.deb daxiong@cardputerzero:/tmp/
-ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.8_arm64.deb'
+curl -LO https://github.com/sipjjeo/sc55-pocket/releases/latest/download/sc55-pocket_3.4.9_arm64.deb
+scp sc55-pocket_3.4.9_arm64.deb daxiong@cardputerzero:/tmp/
+ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.9_arm64.deb'
 ```
 
 装完 APPLaunch 里出现 **SC55 Pocket**。ROM（版权，需自备 v1.21 套件）放进
@@ -508,54 +553,72 @@ ssh daxiong@cardputerzero 'sudo dpkg -i /tmp/sc55-pocket_3.4.8_arm64.deb'
 | 认哪些文件 | 只认 `.mid` 与 `.kar`，同目录里的封面、歌词、说明文件一律忽略 |
 | 旧的 358 首哪去了 | 仍在 `/usr/share/APPLaunch/share/midi`，只有在 `~/sc55-midi` 为空时才会被扫到 |
 
-## 快捷键（按页面）
+## 快捷键（一颗键一个身份）
+
+3.4.8 把方向放在 `W A S D` 上，可这颗键盘的固件早就把 `fn+A/S/D/W` 翻成 静音 / 音量− / 音量+ / 上一首
+—— 同一颗键两个身份：拇指压着 fn 想调音量，光标却动了；想挪光标，音量被改了。3.4.9 用一条规则根治：
+
+> **按住 fn 不再改变任何键的含义。一颗键只做一件事。**
+
+音量/静音/亮度各自独立成键；中英切换从 `I` 挪走（那个位置是 `fn+I` 亮度）；循环/液晶页从 `L` 挪到 `O`
+（那个位置是 `fn+L` 翻页）；`fn+K` / `fn+N`（HOME/END，压在 `N` 上）直接不响应。
 
 **全局（任何页面）**
 
 | 键 | 作用 |
 |---|---|
-| `TAB` / `M` | 下一页：PANEL → PLAY → EQ → DAC → DIAG |
-| `N` / `fn+L` | 上一页（直接按 `N`，不用 fn） |
-| `W` `A` `S` `D` | 上 / 左 / 下 / 右，**任何页面都不用按 fn** |
-| `Q` | 播放 / 暂停（等同 `fn+Q`） |
-| `Z` / `E` | 上一首 / 下一首（自动跳过目录） |
+| `W` `A` `S` `D` | 上 / 左 / 下 / 右，**不用按 fn** |
+| `Q` | 播放 / 暂停 |
+| `Z` / `E` | 上一首 / 下一首（跳过目录） |
+| `N` / `M` / `TAB` | 上一页 / 下一页：PANEL → PLAY → EQ → DAC → DIAG |
+| `,` / `.` | 音量 − / +（5 % 一档，带 OSD） |
+| `/` | 输出静音 / 解除 |
 | `F` | 全屏真机面板（再按回面板） |
 | `C` | 循环液晶配色主题 |
-| `I` | 中 / 英界面切换 |
-| `G` | GM Reset（把引擎拉回 GM1 基线） |
-| `fn+S` / `fn+D` | 音量 − / +（5 %，带 OSD） |
-| `fn+A` | 输出静音 |
+| `Y` | 中 / 英界面切换 |
+| `G` | GM Reset（拉回 GM1 基线） |
+| `H` | **键位说明浮层**：当前页能用的键 + 上一颗键的 raw code，不用猜 |
 | `fn+U` / `fn+I` | 背光 +10 / −10 %（15–100 %，持久化） |
-| `fn+Q` | 播放 / 暂停当前曲（任何页面） |
-| `fn+W` / `fn+E` | 上一首 / 下一首（**自动跳过目录**） |
-| `fn+K` / `fn+N` | 回到开头 / 跳到结尾前 2 秒 |
 | `Esc` | 离开当前页；在 PANEL **长按 0.8 秒退出** |
+
+`fn` 组合在固件里照旧存在，应用只是与它对齐：`fn+A` = 左、`fn+S` = 下、`fn+D` = 右、`fn+W` = 上、
+`fn+Q` = 播放暂停、`fn+E` = 下一首、`fn+L` = 上一页、`fn+M` = 下一页。确实要回旧行为（`fn+S` `fn+D`
+`fn+A` 调音量/静音）就用 `SC55_FNLEGACY=1` 启动。
 
 **PLAY（曲库浏览）**
 
 | 键 | 作用 |
 |---|---|
-| `↑` `↓` 或 `W` `S` | 选行（超过第 7 行自动滚动） |
+| `W` `S` / `↑` `↓` | 选行（超过第 7 行自动滚动） |
 | `Enter` | 目录：进入 · 文件：加载并播放 |
-| `..`（每个子目录的第一行） | 返回上一层 |
+| `..`（每个子目录第一行） | 返回上一层 |
 | `Esc` | 退一层；已在库根则回 PANEL |
-| `Space` | 播放 / 暂停 |
-| `←` `→` | 后退 / 前进 3 秒 |
+| `Space` / `Q` | 播放 / 暂停 |
+| `A` `D` / `←` `→` | 后退 / 前进 3 秒 |
 | `1` … `9` | 静音 / 取消静音第 1–9 通道 |
+| `O` | 循环 `LOOP` ⇄ 单次 `ONCE` |
 | `P` | 顺序 `SEQ` ⇄ 乱序 `SHUF` |
 | `X` | 续播 `AUTO` ⇄ 放完停 `HOLD` |
-| `L` | 循环 `LOOP` ⇄ 单次 `ONCE` |
-| `B` | 收藏 / 取消收藏当前行（`fn+B` 同效） |
+| `B` | 收藏 / 取消收藏当前行 |
 | `V` | 全列表 ⇄ 只看收藏 |
 | `R` | **重扫当前所在目录**（不用重启） |
-| `+` / `−` | 速度 50–200 %（5 % 一档，音高随速度） |
+| `+` / `−` | 速度 50–200 %（5 % 一档） |
 
-**PANEL / LCD**：`↑` `↓` 选右侧 8 组参数键、`←` `→` 实时改并下发 GS SysEx、`Enter` 等同 `→`、`Space` GS Reset、`+` `−` 音量、`L` 切换 8 页液晶、LCD 页 `←` `→` 平移 741×268 画面。
-**EQ**：`←` `→` 选频段、`↑` `↓` ±0.5 dB（±12 dB）、`P` 换预设、`Enter`/`S` 直通开关。
-**DAC**：`↑` `↓` 选参数行、`←` `→` 或 `Enter` 改值（位深 / 抖动 / 限幅 / DC / 去加重 / 宽度 / 单声道 / 增益 / 静音 / 音量）。
+**PANEL / LCD**：`W` `S` / `↑` `↓` 选参数行（PART/LEVEL/PAN/REV/CHO/KEY）、`A` `D` / `←` `→` 实时改并下发
+GS SysEx、`Enter` 等同 `→`、`Space` GS Reset、`+` `−` 音量、`O` 切换 8 页液晶、LCD 页方向键平移 741×268。
+**EQ**：`A` `D` 选频段、`W` `S` 调 ±0.5 dB、`P` 换预设、`Enter` EQ 开关。
+**DAC**：`W` `S` 选行、`A` `D` / `Enter` 改值。
+
+任何页面按 `H` 都能看到这份表（自动只列当前页），浮层底部还会显示「上一键 code → 动作」，
+键帽对不上时一眼就能核对。
 
 ## 版本要点
 
+- **3.4.9** **按键不再打架**：按住 `fn` 不再改变任何键的含义，方向（`W A S D`）和键盘固件吐出的媒体键
+  不再抢同一颗键。具体：`fn+A/S/D/W` = 左/下/右/上（原来是 静音/音量−/音量+/上一首）；音量搬到 `,` `.` `−` `=`，
+  静音搬到 `/`，中英搬到 `Y`，循环/液晶页搬到 `O`，`fn+K` `fn+N`（压在 `N` 上的 HOME/END）不响应。
+  新增 **`H` 键位说明浮层**（按页给表 + 显示上一颗键的 raw code）；`SC55_KEYMON=1` 打印所有键码。
+  自测 **A28** 覆盖整套规则（媒体码 ↔ 字母等价、废弃键、新键、浮层），`--accept` 30 PASS。
 - **3.4.8** **闪烁彻底消掉**：不再 50 fps 整屏重刷，只推真正变化的行（静止 = 0 次写，播放 ≈ 33 行/秒，
   原先 8500 行/秒）；每 120 ms 抽查一次画面，被启动器挂件/桌面时钟盖住就立刻重推覆盖。
   **方向键不用再按 `fn`**：`W A S D` = 上左下右，`N` / `M` = 上一页 / 下一页，`Q` = 播放暂停，

@@ -16,6 +16,7 @@ typedef enum {
     K_PLAYPAUSE, K_NEXT, K_PREV, K_MUTE, K_HOME, K_END, K_PGUP, K_PGDN,
     K_V, K_INS, K_BLUP, K_BLDOWN,
     K_W, K_A, K_D, K_E, K_N, K_Z,   /* 无 fn 方向/走带键（3.4.8） */
+    K_O, K_Y, K_HELP,               /* 3.4.9：循环模式 / 中英切换 / 键位帮助浮层 */
 } skey_t;
 
 typedef struct {
@@ -69,6 +70,9 @@ typedef struct {
     char      toast[40];
     uint32_t  toast_ms;
     uint32_t  vol_osd_ms;       /* 音量 OSD 显示截止时间 */
+    uint32_t  help_ms;          /* 键位帮助浮层显示截止时间（0 = 关） */
+    int       last_code;        /* 最近一次按键的原始 keycode（帮助浮层里显示，便于核对键帽） */
+    int       last_mapped;      /* 最近一次按键被映射成的动作（skey_t） */
     int       muted_out;        /* 输出静音（fn+A），记住静音前音量 */
     int       vol_before_mute;
     uint32_t  boot_ms;

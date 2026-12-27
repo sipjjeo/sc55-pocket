@@ -1682,6 +1682,70 @@ static void draw_vol_osd(void)
     gfx_bar(x + 8, y + 16, w - 16, 7, g_app.volume, 100, C_ORANGE, RGB565(44, 46, 52));
 }
 
+/* ---------------- 键位帮助浮层（H） ----------------
+ * 3.4.9 的按键规则是"一颗键一个身份"，所以这里把当前页真正能用的键列出来，
+ * 不用记、不用猜，也不用按 fn。 */
+static void help_row(int y, const char *keys, const char *desc)
+{
+    gfx_text(9, y, keys, C_ORANGE);
+    gfx_text_fit(96, y, desc, SCR_W - 96 - 6, C_TEXT);
+}
+
+static void draw_help(void)
+{
+    if (!g_app.help_ms) return;
+    if (now_ms() >= g_app.help_ms) { g_app.help_ms = 0; return; }
+    int zh = (g_app.lang == 0);
+
+    gfx_fill(4, 12, SCR_W - 8, SCR_H - 12, RGB565(16, 17, 20));
+    gfx_rrect(4, 12, SCR_W - 8, SCR_H - 12, 4, C_ORANGE, RGB565(16, 17, 20));
+    gfx_text(10, 14, zh ? "键位说明 · 一颗键一个身份" : "KEYS - one key, one job", C_ORANGE);
+    gfx_text_r(SCR_W - 10, 14, zh ? "H 关闭" : "H close", C_TEXT_D);
+
+    int y = 29;
+    help_row(y, "W A S D", zh ? "移动 · 不用按 fn" : "move, no fn"); y += 13;
+    help_row(y, "Q / Z / E", zh ? "播放暂停 / 上下一首" : "play / prev / next"); y += 13;
+    help_row(y, "N M · TAB", zh ? "上一页 · 下一页" : "prev page / next"); y += 13;
+    help_row(y, ", . /", zh ? "音量 - + · 静音" : "vol - + / mute"); y += 13;
+    help_row(y, "F C Y G", zh ? "全屏 配色 中英 GM" : "full theme lang GM"); y += 13;
+
+    switch (g_app.view)
+    {
+    case V_PLAY:
+        help_row(y, "ENTER/B", zh ? "进目录·播放 / 收藏" : "open / fav"); y += 13;
+        help_row(y, "O P X V R", zh ? "循环 顺序 续播 收藏 重扫" : "loop seq auto fav reload"); y += 13;
+        help_row(y, "L R", zh ? "快退 / 快进 3 秒" : "seek -3s / +3s"); y += 13;
+        break;
+    case V_PANEL:
+        help_row(y, "ENTER / L R", zh ? "调当前行参数" : "adjust row"); y += 13;
+        help_row(y, "O / SPACE", zh ? "液晶页序号 / GS 复位" : "lcd page / GS reset"); y += 13;
+        break;
+    case V_EQ:
+        help_row(y, "L R", zh ? "选频段" : "pick band"); y += 13;
+        help_row(y, "UP DN", zh ? "增益 0.5 dB" : "gain 0.5 dB"); y += 13;
+        help_row(y, "P / ENTER", zh ? "预设 / EQ 开关" : "preset / EQ on-off"); y += 13;
+        break;
+    case V_DAC:
+        help_row(y, "UP DN / L R", zh ? "选行 / 改值" : "pick row / change"); y += 13;
+        break;
+    case V_LCD:
+        help_row(y, "ARROWS", zh ? "平移 · 仅 1:1 模式" : "pan, 1:1 only"); y += 13;
+        help_row(y, "F / ESC", zh ? "回面板" : "back to panel"); y += 13;
+        break;
+    default:
+        break;
+    }
+
+    gfx_hline(9, SCR_H - 27, SCR_W - 18, RGB565(52, 52, 48));
+    gfx_text_fit(9, SCR_H - 24, zh ? "按住 fn 不再改变任何键的含义"
+                                   : "holding fn no longer changes any key",
+                 SCR_W - 18, C_TEXT_D);
+    char last[48];
+    snprintf(last, sizeof(last), "%s code=%d -> %d", zh ? "上一键" : "last key",
+             g_app.last_code, g_app.last_mapped);
+    gfx_text_fit(9, SCR_H - 13, last, SCR_W - 18, RGB565(120, 120, 112));
+}
+
 void ui_draw(void)
 {
     theme_prepare();
@@ -1699,6 +1763,7 @@ void ui_draw(void)
     }
     if (!full) draw_tabs();
     draw_vol_osd();
+    draw_help();     /* H 键位浮层压在最上层 */
 }
 
 /* ---------------- 输入 ---------------- */
@@ -1830,15 +1895,16 @@ void ui_key(skey_t k, int down)
 {
     if (!down) return;
 
-    /* 3.4.8：不用按 fn 的快捷层。
-     * 这台机器的方向键在 fn 层，单手拿机时按不出来；WASD 直接映射成方向键，
-     * 再加 Q 播放/暂停、Z/E 上/下一首、N/M 上/下一页，全部与原有按键同一套语义。 */
+    /* 3.4.9：不用按 fn 的快捷层，但保证"一颗键一个身份"。
+     * 方向 = W A S D；走带 = Q 播放 / Z 上一首 / E 下一首；翻页 = N / M；
+     * 音量 = , . - =；静音 = /；亮度 = fn+U / fn+I；中英 = Y；帮助 = H。
+     * 任何一颗键按不按 fn 都是同一件事，所以不会再出现"想移动却改了音量"。 */
     switch (k)
     {
     case K_W: k = K_UP;    break;
     case K_A: k = K_LEFT;  break;
     case K_D: k = K_RIGHT; break;
-    case K_S: if (g_app.view != V_EQ) k = K_DOWN; break;   /* EQ 页保留 S = 直通开关 */
+    case K_S: k = K_DOWN;  break;
     case K_Q: k = K_PLAYPAUSE; break;
     case K_Z: k = K_PREV;  break;
     case K_E: k = K_NEXT;  break;
@@ -1894,8 +1960,13 @@ void ui_key(skey_t k, int down)
     case K_END:
         if (g_app.cur && smf_len(g_app.cur) > 2000) { smf_seek(g_app.cur, smf_len(g_app.cur) - 2000); toast("END"); }
         return;
-    case K_I:
-        /* 中英文切换（任意页） */
+    case K_HELP:
+        /* 任意页 H：键位说明浮层，再按一次关 */
+        if (g_app.help_ms && now_ms() < g_app.help_ms) g_app.help_ms = 0;
+        else g_app.help_ms = now_ms() + 12000;
+        return;
+    case K_Y:
+        /* 中英切换（任意页）。原先在 I 上，和 fn+I 的亮度冲突，3.4.9 挪到 Y */
         ui_lang_toggle();
         return;
     case K_C:
@@ -1931,7 +2002,7 @@ void ui_key(skey_t k, int down)
         else if (k == K_LEFT) bump_panel(-1);
         else if (k == K_RIGHT) bump_panel(+1);
         else if (k == K_ENTER) bump_panel(1);
-        else if (k == K_L) { g_app.lcd_page = (g_app.lcd_page + 1) & 7; }
+        else if (k == K_O) { g_app.lcd_page = (g_app.lcd_page + 1) & 7; }
         else if (k == K_SPACE) { send_gs_reset(); }
         else if (k == K_PLUS) { vol_step(+5); }
         else if (k == K_MINUS) { vol_step(-5); }
@@ -1994,7 +2065,7 @@ void ui_key(skey_t k, int down)
         }
         else if (k == K_LEFT) { if (g_app.cur) smf_seek(g_app.cur, smf_pos(g_app.cur) > 3000 ? smf_pos(g_app.cur) - 3000 : 0); }
         else if (k == K_RIGHT) { if (g_app.cur) smf_seek(g_app.cur, smf_pos(g_app.cur) + 3000); }
-        else if (k == K_L) { g_app.loop ^= 1; prefs_save(); toast(g_app.loop ? i18n("LOOP") : i18n("ONCE")); }
+        else if (k == K_O) { g_app.loop ^= 1; prefs_save(); toast(g_app.loop ? i18n("LOOP") : i18n("ONCE")); }
         else if (k == K_P)
         {
             g_app.play_mode ^= 1;

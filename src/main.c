@@ -20,7 +20,7 @@
 #include "app.h"
 #include "ui.h"
 #ifndef SC55_VER
-#define SC55_VER "3.4.8"
+#define SC55_VER "3.4.9"
 #endif
 #include "gfx.h"
 #include "audio.h"
@@ -196,6 +196,19 @@ static int kbd_open(void)
     return -1;
 }
 
+/* 3.4.9：fn 层不再改变一颗键的含义。
+ * 3.4.8 的教训：CardputerZero 的键盘固件把 fn+A/S/D/W 翻成 MUTE/VOL-/VOL+/PREV，
+ * 而 3.4.8 又把 A/S/D/W 当成方向键 —— 于是同一颗键"按不按 fn"是两个身份，
+ * 拇指压着 fn 想调音量却把光标挪走、想挪光标却把音量改了。
+ * 现在统一为：fn 组合若落在已绑定字母的物理位置上，就执行那个字母的动作；
+ * 系统级功能搬到专用键（音量 , / . / - / =、静音 /、亮度 fn+U fn+I）。 */
+static int fn_legacy(void)
+{
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("SC55_FNLEGACY"); v = (e && *e && *e != '0') ? 1 : 0; }
+    return v;
+}
+
 static skey_t map_key(int code)
 {
     switch (code)
@@ -219,43 +232,48 @@ static skey_t map_key(int code)
     case KEY_7: return K_7;
     case KEY_8: return K_8;
     case KEY_9: return K_9;
-    case KEY_M: return K_M;
-    /* 3.4.8：不用按 fn 的方向/走带键。CardputerZero 的方向键在 fn 层，
-     * 单手操作时很别扭，这里把 WASD（+N/M 翻页、Q 播放暂停、Z/E 切曲）直接接到同一套语义。 */
-    case KEY_W: return K_W;
-    case KEY_A: return K_A;
-    case KEY_D: return K_D;
-    case KEY_E: return K_E;
-    case KEY_N: return K_N;
-    case KEY_Z: return K_Z;
-    case KEY_L: return K_L;
-    case KEY_Q: return K_Q;
-    case KEY_R: return K_R;
-    case KEY_S: return K_S;
-    case KEY_P: return K_P;
-    case KEY_X: return K_X;
-    case KEY_F: return K_F;
-    case KEY_I: return K_I;
-    case KEY_C: return K_C;
-    case KEY_G: return K_G;
-    case KEY_V: return K_V;
-    case KEY_B: case KEY_INSERT: return K_INS;
+    /* 字母层：一颗键只有一个身份（跨页面可复用，但同页只有一个含义） */
+    case KEY_W: return K_W;   /* 方向 上 */
+    case KEY_A: return K_A;   /* 方向 左 */
+    case KEY_S: return K_S;   /* 方向 下 */
+    case KEY_D: return K_D;   /* 方向 右 */
+    case KEY_E: return K_E;   /* 下一首 */
+    case KEY_Z: return K_Z;   /* 上一首 */
+    case KEY_Q: return K_Q;   /* 播放 / 暂停 */
+    case KEY_N: return K_N;   /* 上一页 */
+    case KEY_M: return K_M;   /* 下一页（同时也是 fn+M 的 PAGEDOWN，语义一致） */
+    case KEY_O: return K_O;   /* 循环模式 / 液晶页序号 */
+    case KEY_Y: return K_Y;   /* 中英切换（原先占用 I，和 fn+I 亮度冲突，挪走） */
+    case KEY_H: return K_HELP;/* 键位帮助浮层 */
+    case KEY_R: return K_R;   /* 重扫列表 */
+    case KEY_P: return K_P;   /* 顺序 / 乱序 */
+    case KEY_X: return K_X;   /* 自动续播 开 / 关 */
+    case KEY_F: return K_F;   /* 全屏真实面板 */
+    case KEY_C: return K_C;   /* 液晶配色 */
+    case KEY_G: return K_G;   /* GM 复位 */
+    case KEY_V: return K_V;   /* 只看收藏 */
+    case KEY_B: case KEY_INSERT: return K_INS;  /* 收藏切换 */
+    /* 音量：专用键，和方向彻底分开 */
     case KEY_COMMA: case KEY_LEFTBRACE: return K_VOLDOWN;
     case KEY_DOT: case KEY_RIGHTBRACE: return K_VOLUP;
+    case KEY_SLASH: return K_MUTE;
     /* CardputerZero 键盘（tca8418c）的 fn 组合由键盘固件翻成标准媒体键：
      * fn+S/D = VOLUMEDOWN/UP、fn+A = MUTE、fn+Q = PLAYPAUSE、fn+W/E = PREV/NEXT、
-     * fn+K/N = HOME/END、fn+L/M = PAGEUP/PAGEDOWN，所以这里按键码直接接即可。 */
-    case KEY_VOLUMEDOWN: return K_VOLDOWN;
-    case KEY_VOLUMEUP: return K_VOLUP;
-    case KEY_MUTE: return K_MUTE;
-    case KEY_PLAYPAUSE: return K_PLAYPAUSE;
-    case KEY_NEXTSONG: return K_NEXT;
-    case KEY_PREVIOUSSONG: return K_PREV;
-    case KEY_HOME: return K_HOME;
-    case KEY_END: return K_END;
-    case KEY_PAGEUP: return K_PGUP;
-    case KEY_PAGEDOWN: return K_PGDN;
-    /* fn+U / fn+I：屏幕亮度（键盘固件翻成 BRIGHTNESS 媒体键） */
+     * fn+L/M = PAGEUP/PAGEDOWN、fn+U/I = 亮度。
+     * 落在 A/S/D/W 上的那四个一律回到字母语义（左/下/右/上），不再改音量、不再切曲；
+     * fn+Q / fn+E / fn+M / fn+L 本来就和字母同义，直接沿用。
+     * 需要老行为（媒体键照原样生效）时：SC55_FNLEGACY=1。 */
+    case KEY_MUTE: return fn_legacy() ? K_MUTE : K_A;
+    case KEY_VOLUMEDOWN: return fn_legacy() ? K_VOLDOWN : K_S;
+    case KEY_VOLUMEUP: return fn_legacy() ? K_VOLUP : K_D;
+    case KEY_PREVIOUSSONG: return fn_legacy() ? K_PREV : K_W;
+    case KEY_NEXTSONG: return K_E;
+    case KEY_PLAYPAUSE: return K_Q;
+    case KEY_PAGEUP: return K_N;
+    case KEY_PAGEDOWN: return K_M;
+    /* fn+K / fn+N 在固件里是 HOME/END，位置压在 N 上，为避免"同键两义"一律不响应；
+     * 播放头回开头/到结尾用方向键 ←/→ 连续快退快进代替。 */
+    case KEY_HOME: case KEY_END: return K_NONE;
     case KEY_BRIGHTNESSUP: return K_BLUP;
     case KEY_BRIGHTNESSDOWN: return K_BLDOWN;
     default: return K_NONE;
@@ -269,10 +287,22 @@ static void kbd_poll(void)
 {
     if (kbd_fd < 0) return;
     struct input_event ev;
+    static int keymon = -1;
+    if (keymon < 0) { const char *e = getenv("SC55_KEYMON"); keymon = (e && *e && *e != '0') ? 1 : 0; }
     while (read(kbd_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev))
     {
         if (ev.type != EV_KEY) continue;
         skey_t k = map_key(ev.code);
+        if (keymon)
+        {
+            if (ev.value == 1) fprintf(stderr, "[key] code=%d -> %d\n", ev.code, (int)k);
+            fflush(stderr);
+        }
+        if (ev.value == 1)
+        {
+            g_app.last_code = ev.code;
+            g_app.last_mapped = (int)k;
+        }
         if (k == K_NONE) continue;
         if (k == K_ESC)
         {
@@ -1053,11 +1083,11 @@ static int run_accept(void)
     /* A10 中英文切换 */
     {
         int l0 = g_app.lang;
-        ui_key(K_I, 1);
+        ui_key(K_Y, 1);
         int l1 = g_app.lang;
         g_app.view = V_PANEL; ui_draw();
         unsigned long s1 = fb_sum();
-        ui_key(K_I, 1);
+        ui_key(K_Y, 1);
         int l2 = g_app.lang;
         g_app.view = V_PANEL; ui_draw();
         unsigned long s2 = fb_sum();
@@ -1142,7 +1172,7 @@ static int run_accept(void)
         int pa1 = smf_is_paused(s);
         ui_key(K_SPACE, 1);
         int pa2 = smf_is_paused(s);
-        int lp0 = g_app.loop; ui_key(K_L, 1); int lp1 = g_app.loop;
+        int lp0 = g_app.loop; ui_key(K_O, 1); int lp1 = g_app.loop;
         int sp0 = g_app.speed; ui_key(K_PLUS, 1); int sp1 = g_app.speed;
         for (int i = 0; i < 40; i++) ui_key(K_PLUS, 1);
         int spmax = g_app.speed;
@@ -1300,12 +1330,56 @@ static int run_accept(void)
         ui_key(K_W, 1);
         int row_w = g_app.panel_row;
 
+        /* 3.4.9：一颗键一个身份 —— fn 媒体码不再改变字母键的含义 */
+        int same_as_letter = (map_key(KEY_MUTE) == K_A) && (map_key(KEY_VOLUMEDOWN) == K_S) &&
+                             (map_key(KEY_VOLUMEUP) == K_D) && (map_key(KEY_PREVIOUSSONG) == K_W) &&
+                             (map_key(KEY_NEXTSONG) == K_E) && (map_key(KEY_PLAYPAUSE) == K_Q) &&
+                             (map_key(KEY_PAGEUP) == K_N) && (map_key(KEY_PAGEDOWN) == K_M);
+        int dead_keys = (map_key(KEY_HOME) == K_NONE) && (map_key(KEY_END) == K_NONE) &&
+                        (map_key(KEY_I) == K_NONE) && (map_key(KEY_L) == K_NONE);
+        int new_keys = (map_key(KEY_SLASH) == K_MUTE) && (map_key(KEY_H) == K_HELP) &&
+                       (map_key(KEY_Y) == K_Y) && (map_key(KEY_O) == K_O);
+
+        /* A/D 在 PANEL 页是"调当前行参数"，不再有别的身份 */
+        g_app.view = V_PANEL;
+        g_app.panel_row = 1;                    /* LEVEL：A/D 调整当前声部音量 */
+        int pv0 = g_app.part_vol[g_app.part - 1];
+        ui_key(K_D, 1);
+        int pv1 = g_app.part_vol[g_app.part - 1];
+        ui_key(K_A, 1);
+        int pv2 = g_app.part_vol[g_app.part - 1];
+        g_app.part_vol[g_app.part - 1] = pv0;
+        g_app.panel_row = 0;
+
+        /* EQ 页 S 也是"下"，不再偷偷切成直通 */
+        g_app.view = V_EQ;
+        int eq0 = g_app.dac.eq_on;
+        ui_key(K_S, 1);
+        int eq1 = g_app.dac.eq_on;
+        g_app.dac.eq_on = eq0;
+
+        /* H 打开/关闭键位说明，并且真的画出来了 */
+        g_app.view = V_PLAY;
+        g_app.help_ms = 0;
+        ui_key(K_HELP, 1);
+        int help_on = g_app.help_ms != 0;
+        ui_draw();
+        unsigned long hs = fb_sum();
+        ui_key(K_HELP, 1);
+        int help_off = g_app.help_ms == 0;
+        ui_draw();
+        unsigned long hs2 = fb_sum();
+
         int ok = (n0 >= 2) && (sel_s == 1) && (sel_w == 0) && (sel_arrow == 1) &&
                  (page_next == V_EQ) && (page_prev == V_PLAY) &&
-                 (row_s == 1) && (row_w == 0);
-        acc("A28", "keys without fn", ok,
-            "n=%d sel S/W/arrow=%d/%d/%d page %d/%d row %d/%d",
-            n0, sel_s, sel_w, sel_arrow, page_next, page_prev, row_s, row_w);
+                 (row_s == 1) && (row_w == 0) &&
+                 same_as_letter && dead_keys && new_keys &&
+                 (pv1 != pv0) && (pv2 == pv0) && (eq1 == eq0) &&
+                 help_on && help_off && (hs != hs2);
+        acc("A28", "keys without fn + one job each", ok,
+            "n=%d sel %d/%d/%d page %d/%d row %d/%d fn=%d dead=%d new=%d pv %d/%d/%d eq %d help %d/%d sum %lu/%lu",
+            n0, sel_s, sel_w, sel_arrow, page_next, page_prev, row_s, row_w,
+            same_as_letter, dead_keys, new_keys, pv0, pv1, pv2, eq1, help_on, help_off, hs, hs2);
 
         snprintf(g_app.mididir, sizeof(g_app.mididir), "%s", save_root);
         snprintf(g_app.brow, sizeof(g_app.brow), "%s", save_brow);
@@ -1636,7 +1710,7 @@ int main(int argc, char **argv)
                    "  --midi-dir DIR   指定 MIDI 目录\n"
                    "  --no-audio       不打开 ALSA（仅界面）\n"
                    "  --view NAME      启动视图 panel/play/eq/dac/diag\n"
-                   "  --shot VIEW PPM  渲染单帧预览（panel/play/eq/dac/diag）\n"
+                   "  --shot VIEW PPM  渲染单帧预览（panel/play/eq/dac/diag/help）\n"
                    "  --selftest       基础自检\n"
                    "  --accept         全功能验收（发布前逐项回归）\n"
                    "  --sweep          批量回放体检（逐首播放并检测是否出声）\n");
@@ -1838,6 +1912,7 @@ int main(int argc, char **argv)
         else if (!strcmp(shot_view, "eq")) g_app.view = V_EQ;
         else if (!strcmp(shot_view, "dac")) g_app.view = V_DAC;
         else if (!strcmp(shot_view, "diag")) g_app.view = V_DIAG;
+        else if (!strcmp(shot_view, "help")) { g_app.view = V_PLAY; g_app.help_ms = now_ms() + 600000; }
         else g_app.view = V_PANEL;
         if (g_app.nlist > 0 && g_app.cur == NULL)
         {
